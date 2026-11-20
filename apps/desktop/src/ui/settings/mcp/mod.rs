@@ -25,7 +25,7 @@ pub struct McpPane {
     pending: Option<Uuid>, operation: Option<Uuid>, message: Option<(bool, SharedString)>, message_timer: Option<Task<()>>,
     client: Client, client_focus: [FocusHandle; 4], guide_open: bool, guide_revealed: bool, guide_epoch: u64, guide_code: Option<Entity<TextareaState>>,
     reference_open: bool, tools_open: u8, push_open: bool, prompt_open: bool, push_code: Option<Entity<TextareaState>>,
-    subscriptions: Vec<Subscription>, _status_task: Task<()>,
+    _subscriptions: Vec<Subscription>, _status_task: Task<()>,
 }
 impl McpPane {
     pub fn new(context: PaneContext, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -60,7 +60,7 @@ impl McpPane {
         ];
         Self { context, draft, port, key, key_masked: true, saved_versions, endpoint, saved_key: None, show_key: false, status, pending: None, operation: None, message: None, message_timer: None,
             client: Client::Cursor, client_focus: std::array::from_fn(|_| cx.focus_handle()), guide_open: false, guide_revealed: false, guide_epoch: 0, guide_code: None,
-            reference_open: false, tools_open: 0, push_open: false, prompt_open: false, push_code: None, subscriptions, _status_task: task }
+            reference_open: false, tools_open: 0, push_open: false, prompt_open: false, push_code: None, _subscriptions: subscriptions, _status_task: task }
     }
     fn busy(&self) -> bool { self.pending.is_some() || self.operation.is_some() }
     fn synchronize(&mut self, window: &mut Window, cx: &mut Context<Self>) {

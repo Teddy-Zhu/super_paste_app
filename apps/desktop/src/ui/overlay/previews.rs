@@ -9,7 +9,7 @@ pub(super) struct CardPreview {
     revision: u64, ticket: u64, spec: PixelSpec, cancel: CancellationToken,
     pub model: Option<Arc<PreviewModel>>, pub image: Option<Arc<RenderImage>>, pixel: Option<Digest>,
     pub rich: Option<super::rich::RichCard>,
-    pub text: Option<super::preview_content::PreparedText>, pub caption: Option<SharedString>, pub href: Option<SharedString>,
+    pub text: Option<super::preview_content::PreparedText>, pub caption: Option<SharedString>,
     pub file_labels: Option<Arc<[super::preview_content::FileLabels]>>,
     pub error: Option<SharedString>, pub image_error: Option<SharedString>, pub loading: bool,
     task: Option<Task<()>>, rich_task: Option<Task<()>>, pub copying: bool, pub copied: Option<&'static str>,
@@ -20,7 +20,7 @@ impl CardPreview {
         self.cancel.cancel(); self.task = None; self.rich_task = None;
         self.copying = false; self.copied = None;
         self.model = None; self.image = None; self.pixel = None; self.rich = None;
-        self.text = None; self.caption = None; self.href = None; self.file_labels = None; self.image_error = None;
+        self.text = None; self.caption = None; self.file_labels = None; self.image_error = None;
         self.loading = false; self.error = Some(message);
     }
 }
@@ -83,11 +83,11 @@ impl OverlayView {
             let result = task.await.map_err(Error::from).and_then(|value| value);
             let _ = weak.update_in(cx, |this, window, cx| this.accept_preview(id, revision, ticket, result, window, cx));
         });
-        let mut preview = CardPreview { revision, ticket, spec, cancel, model: None, image: None, rich: None, text: None, caption: None, href: None, file_labels: None, pixel: None, error: None, image_error: None, loading: true,
+        let mut preview = CardPreview { revision, ticket, spec, cancel, model: None, image: None, rich: None, text: None, caption: None, file_labels: None, pixel: None, error: None, image_error: None, loading: true,
             task: Some(foreground), rich_task: None, copying: false, copied: None };
         if let Some(previous) = &previous {
             preview.model = previous.model.clone(); preview.image = previous.image.clone(); preview.pixel = previous.pixel; preview.rich = previous.rich.clone();
-            preview.text = previous.text.clone(); preview.caption = previous.caption.clone(); preview.href = previous.href.clone();
+            preview.text = previous.text.clone(); preview.caption = previous.caption.clone();
             preview.file_labels = previous.file_labels.clone();
         }
         self.previews.insert(id, preview);
@@ -103,24 +103,21 @@ impl OverlayView {
             let rich = if let PreviewBody::Rich(document) = &loaded.model.body { super::rich::RichCard::new(document, cx) } else { None };
             let previous = self.previews.get(&id).filter(|preview| preview.model.as_ref()
                 .is_some_and(|model| Arc::ptr_eq(model, &loaded.model)));
-            let literal = matches!(&loaded.model.body, PreviewBody::Text | PreviewBody::Code | PreviewBody::Link(_) | PreviewBody::Contact)
+            let literal = matches!(&loaded.model.body, PreviewBody::Text | PreviewBody::Code | PreviewBody::Contact)
                 || (matches!(&loaded.model.body, PreviewBody::Rich(_)) && rich.is_none());
             let text = literal.then(|| previous.and_then(|preview| preview.text.clone())
                 .unwrap_or_else(|| super::preview_content::PreparedText::new(&loaded.model, cx)));
             let caption = previous.and_then(|preview| preview.caption.clone())
                 .or_else(|| super::preview_content::image_caption(&loaded.model));
-            let href = if let PreviewBody::Link(link) = &loaded.model.body {
-                Some(previous.and_then(|preview| preview.href.clone()).unwrap_or_else(|| super::preview_content::shared_excerpt(&link.href, 12_000)))
-            } else { None };
             let file_labels = previous.and_then(|preview| preview.file_labels.clone())
                 .or_else(|| super::preview_content::file_labels(&loaded.model));
-            (loaded.model, image, rich, text, caption, href, file_labels)
+            (loaded.model, image, rich, text, caption, file_labels)
         });
         let failed = result.is_err();
         if let Some(preview) = self.previews.get_mut(&id) {
             match result {
-                Ok((model, image, rich, text, caption, href, file_labels)) => {
-                    preview.model = Some(model); preview.rich = rich; preview.text = text; preview.caption = caption; preview.href = href;
+                Ok((model, image, rich, text, caption, file_labels)) => {
+                    preview.model = Some(model); preview.rich = rich; preview.text = text; preview.caption = caption;
                     preview.file_labels = file_labels;
                     preview.error = None; preview.image_error = None;
                     match image {

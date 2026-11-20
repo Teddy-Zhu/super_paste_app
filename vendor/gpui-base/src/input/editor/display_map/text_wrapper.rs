@@ -11,8 +11,10 @@ use std::rc::Rc;
 use wrap_width::{MeasuredWrap, WidthRange};
 
 use gpui::{
-    App, Font, LineFragment, Pixels, Point, ShapedLine, Size, TextAlign, TextDirection, Window, point, px, size,
+    App, Font, LineFragment, Pixels, Point, Size, TextAlign, TextDirection, Window, point, px, size,
 };
+#[cfg(test)]
+use gpui::ShapedLine;
 use ropey::Rope;
 use smallvec::SmallVec;
 use sum_tree::{Bias, Dimensions, SumTree};
@@ -976,11 +978,6 @@ impl TextWrapper {
         }
     }
 
-    pub(crate) fn display_point_to_point(&self, point: WrapDisplayPoint) -> TreeSitterPoint {
-        let offset = self.display_point_to_offset(point);
-        self.text.offset_to_point(offset)
-    }
-
     pub(crate) fn point_to_display_point(&self, point: TreeSitterPoint) -> WrapDisplayPoint {
         let offset = self.text.point_to_offset(point);
         self.offset_to_display_point(offset)
@@ -1068,12 +1065,8 @@ impl LineLayout {
         }
     }
 
-    pub(crate) fn lines(mut self, wrapped_lines: SmallVec<[ShapedLine; 1]>) -> Self {
-        self.set_wrapped_lines(wrapped_lines);
-        self
-    }
-
-    pub(crate) fn set_wrapped_lines(&mut self, wrapped_lines: SmallVec<[ShapedLine; 1]>) {
+    #[cfg(test)]
+    fn set_wrapped_lines(&mut self, wrapped_lines: SmallVec<[ShapedLine; 1]>) {
         self.len = wrapped_lines.iter().map(|l| l.len).sum();
         let width = wrapped_lines
             .iter()
@@ -1189,15 +1182,6 @@ impl LineLayout {
         None
     }
 
-    /// Get the closest index for the given x in this line layout.
-    ///
-    /// This ignores y, so it only makes sense for a layout that is known to occupy a single
-    /// visual line. Wrapped layouts must use [`Self::closest_index_for_position`], which also
-    /// reports the caret affinity that a wrap boundary needs.
-    pub(crate) fn closest_index_for_x(&self, x: Pixels, last_layout: &LastLayout) -> usize {
-        self.closest_caret_for_x(x, last_layout).index
-    }
-
     pub(crate) fn closest_caret_for_x(&self, x: Pixels, last_layout: &LastLayout) -> gpui::TextHit {
         let mut acc_len = 0;
         let x_offset = last_layout.alignment_offset(self.longest_width);
@@ -1252,7 +1236,8 @@ impl LineLayout {
     /// the next, so the affinity is what tells [`Self::position_for_index`] which of the two the
     /// caret belongs to. Without it a click past the last glyph of a wrapped line would put a
     /// visible caret on the following line.
-    pub(crate) fn closest_index_for_position(
+    #[cfg(test)]
+    fn closest_index_for_position(
         &self,
         pos: Point<Pixels>,
         last_layout: &LastLayout,
@@ -1328,7 +1313,7 @@ impl LineLayout {
 
     /// Paint only the glyph background quads of this line.
     ///
-    /// gpui's [`ShapedLine::paint`] does not draw backgrounds, so every line painted with
+    /// gpui's [`gpui::ShapedLine::paint`] does not draw backgrounds, so every line painted with
     /// [`Self::paint`] needs this called first, with the same origin and align width.
     pub(crate) fn paint_background(
         &self,

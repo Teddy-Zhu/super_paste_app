@@ -13,7 +13,7 @@ pub struct GeneralPane {
     context: PaneContext, client_id: Uuid,
     color_mode: Entity<ChoiceState<ColorMode>>, count: Entity<IntegerInput>, keep_time: Entity<IntegerInput>, slider: Entity<SliderState>,
     animated_keep_target: Option<i64>, clearing: bool,
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 impl GeneralPane {
     pub fn new(context: PaneContext, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -51,7 +51,7 @@ impl GeneralPane {
                 }
             }),
         ];
-        Self { context, client_id: Uuid::new_v4(), color_mode, count, keep_time, slider, animated_keep_target: None, clearing: false, subscriptions }
+        Self { context, client_id: Uuid::new_v4(), color_mode, count, keep_time, slider, animated_keep_target: None, clearing: false, _subscriptions: subscriptions }
     }
     fn synchronize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let configuration = self.context.configuration.read(cx).projected.clone();

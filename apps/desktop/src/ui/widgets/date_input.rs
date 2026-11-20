@@ -4,7 +4,7 @@ use chrono::{Datelike, Days, Months, NaiveDate};
 use gpui_kit::{prelude::*, *};
 use gpui::accesskit;
 use gpui_kit::base::{Button, ElementExt as _, PopoverState, Positioner, Scrollbar, ScrollbarMode};
-use gpui_kit::component::{Disableable, input::{Input, InputEvent, InputState}};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use super::color_motion;
 use crate::ui::{forms, icon, palette::Palette};
 

@@ -1,9 +1,9 @@
 use std::{ops::Range, time::Duration};
 use gpui_kit::{prelude::*, *};
 use gpui_kit::base::{Easing, MotionStatus, Transition, h_virtual_list, v_virtual_list, transition_with_status};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, Paste};
 use super_paste_format::OverlayPosition;
-use crate::ui::{configuration::ConfigurationGlobal, icon, palette::Palette, widgets::{self, TextButton, ToolbarButton}};
+use crate::ui::{configuration::ConfigurationGlobal, geometry::{OVERLAY_BORDER, OVERLAY_HISTORY_PADDING, OVERLAY_TOOLBAR_HEIGHT}, icon, palette::Palette, widgets::{self, TextButton, ToolbarButton}};
 use super::{OverlayView, Phase};
 
 impl Render for OverlayView {
@@ -37,18 +37,24 @@ impl Render for OverlayView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::drag_start))
             .when(self.scrolling.dragging(), |list| list.cursor(CursorStyle::ClosedHand));
         let empty = self.entries.is_empty(); let filtered = !self.query.is_empty() || self.tags.selected.is_some();
-        div().size_full().relative().overflow_hidden().child(div().id("overlay").size_full().relative().left(offset.x).top(offset.y)
+        div().size_full().relative().overflow_hidden().child(div().id("overlay").role(Role::Group).aria_label("剪贴板历史").size_full().relative().left(offset.x).top(offset.y)
             .opacity(if self.phase == Phase::Preparing { 0.0 } else { (1.0 - motion.value).clamp(0.0, 1.0) }).track_focus(&self.focus).key_context("SuperPasteOverlay")
             .capture_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| {
+                if this.focus.is_focused(window) && matches!(this.phase, Phase::Opening | Phase::Opened) {
+                    this.reveal_search_for_input(window, cx);
+                    window.dispatch_action(Box::new(Paste), cx);
+                } else { cx.propagate(); }
+            }))
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
                 this.shortcuts_visible = event.modifiers.platform || event.modifiers.control; cx.notify();
             }))
-            .flex().flex_col().bg(p.window).border_1().border_color(p.border_strong).text_color(p.text_primary)
+            .flex().flex_col().bg(p.window).border(OVERLAY_BORDER).border_color(p.border_strong).text_color(p.text_primary)
             .child(self.toolbar(p, window, cx))
             .when_some(self.error.clone().or_else(|| self.tags.error.clone()), |root, error| root.child(div().flex().items_center().justify_between().gap(px(8.0)).px(px(12.0)).py(px(6.0)).text_size(px(12.0)).text_color(p.danger)
                 .child(div().id("history-error").role(Role::Alert).flex_1().child(error))
                 .child(TextButton::new("retry-history", "重试", p).on_click(cx.listener(|this, _, window, cx| { this.refresh_tags(window, cx); this.refresh_ocr(window, cx); this.refresh(window, cx); })))))
-            .child(div().flex_1().min_h_0().min_w_0().px(px(12.0)).py(px(10.0)).when(!empty, |body| body.child(list))
+            .child(div().flex_1().min_h_0().min_w_0().px(OVERLAY_HISTORY_PADDING.width).py(OVERLAY_HISTORY_PADDING.height).when(!empty, |body| body.child(list))
                 .when(empty, |body| body.child(div().size_full().flex().flex_col().items_center().justify_center().gap(px(8.0))
                     .when(self.loading || self.debounce.is_some(), |empty| empty.child(widgets::spinner("history-loading", p, window)))
                     .when(!self.loading && self.debounce.is_none(), |empty| empty
@@ -68,13 +74,16 @@ impl OverlayView {
         let border = gpui_kit::base::transition((ElementId::View(cx.entity_id()), "history-search-border"),
             if focused || (search_in_flow && self.search_hovered) { p.primary } else { p.control_border },
             Transition::new(std::time::Duration::from_millis(100)), window, cx);
+        let history_focus = self.focus.clone();
+        let search_input = self.search.clone();
         let search = div().id("history-search-container").min_w_0().max_w_full().overflow_hidden()
+            .key_context("SuperPasteHistorySearch")
             // Keep a nonzero caret area for native IME while search is collapsed.
             // Opacity still hides the field until input reveals it.
             .w(if search_in_flow { motion.search.width } else { px(1.0) }).px(motion.search.padding).opacity(motion.search.opacity)
             .aria_hidden(!self.search_visible)
             .when(!search_in_flow, |search| search.absolute().left(px(if self.vertical() { 40.0 } else { 48.0 })).top(px(8.0)))
-            .child(div().id("history-search-field").w_full().min_w_0().h(px(28.0)).rounded(px(4.0)).border_1()
+            .child(div().id("history-search-field").relative().w_full().min_w_0().h(px(28.0)).rounded(px(4.0)).border_1()
                 .border_color(border).bg(p.bg_primary)
                 .when(!search_in_flow, |field| field.border_0())
                 .on_hover(cx.listener(|this, hovered, _, cx| {
@@ -82,8 +91,12 @@ impl OverlayView {
                 }))
                 .child(Input::new(&self.search).text_direction(gpui::TextDirection::Ltr).aria_label("搜索剪贴板历史").tab_index(if self.search_visible { 0 } else { -1 })
                     .appearance(false).bordered(false).focus_bordered(false).w_full().min_w_0().h_full()
-                    .px(px(if search_in_flow { 9.0 } else { 0.0 })).py(px(if search_in_flow { 4.0 } else { 0.0 })).rounded(px(4.0)).text_size(px(12.0))));
-        div().relative().h(px(44.0)).flex_shrink_0().px(px(if self.vertical() { 8.0 } else { 12.0 })).flex().items_center().gap(px(if self.vertical() { 4.0 } else { 8.0 }))
+                    .px(px(if search_in_flow { 9.0 } else { 0.0 })).py(px(if search_in_flow { 4.0 } else { 0.0 })).rounded(px(4.0)).text_size(px(12.0)))
+                // Let native IME start editing the search from history focus.
+                .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
+                    window.handle_input(&history_focus, ElementInputHandler::new(bounds, search_input), cx);
+                }).absolute().inset_0()));
+        div().relative().h(OVERLAY_TOOLBAR_HEIGHT).flex_shrink_0().px(px(if self.vertical() { 8.0 } else { 12.0 })).flex().items_center().gap(px(if self.vertical() { 4.0 } else { 8.0 }))
             .bg(p.titlebar).border_b_1().border_color(p.border_medium)
             .child(ToolbarButton::new("search-toggle", "搜索剪贴板历史", icon("magnify", 18.0), p)
                 .expanded(self.search_visible).on_click(cx.listener(|this, _, window, cx| {

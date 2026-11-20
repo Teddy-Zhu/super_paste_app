@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use gpui_kit::{prelude::*, *};
 use gpui_kit::base::Button;
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, Textarea, TextareaState};
 use super_paste_format::{ConfigChange, CredentialId};
 use super::{McpPane, SecretAction, copy, guide::Client};
 use crate::ui::{forms, icon, palette::Palette, widgets::{self, TextButton, Toggle}};

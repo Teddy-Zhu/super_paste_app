@@ -899,9 +899,9 @@ pub enum LineFragment<'a> {
         /// Sorted disjoint nonempty unbreakable ranges in the shaped source.
         /// Keep source characters and native clusters intact across their edges.
         no_wrap_ranges: &'a [std::ops::Range<usize>],
-        /// Optional uniform policy and sorted disjoint overrides, using the
-        /// original layout's UTF-8 coordinates (also for suffix fragments).
+        /// Uniform whitespace policy when supplied by the host.
         space_policy: Option<TextSpacePolicy>,
+        /// Sorted, disjoint overrides in the original layout's UTF-8 coordinates.
         space_policy_ranges: &'a [(std::ops::Range<usize>, TextSpacePolicy)],
         /// Sorted object advances in original UTF-8 coordinates. Native
         /// glyphs remain unchanged; hosts distribute text and object pieces.

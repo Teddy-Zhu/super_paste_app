@@ -3,7 +3,7 @@ use chrono::NaiveDate;
 use gpui_kit::{prelude::*, *};
 use gpui::OverflowWrap;
 use gpui_kit::base::Button;
-use gpui_kit::component::{Disableable, select::SelectEvent};
+use gpui_kit::component::select::SelectEvent;
 use super_paste_core::{Error, Result, statistics::{StatisticsKind, StatisticsService}};
 use super_paste_format::{AiPurpose, AiUsageQuery, AiUsageStats, StatisticsInterval};
 use crate::ui::{forms::{self, Choice, ChoiceState}, icon, palette::Palette, widgets::TextButton};

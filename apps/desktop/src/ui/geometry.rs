@@ -3,13 +3,16 @@ use super_paste_core::{Error, Result};
 use super_paste_format::{APPLICATION_ID, OverlayPosition};
 use super_paste_platform::geometry::WorkAreaSnapshot;
 
+const OVERLAY_CARD_SIZE: Size<Pixels> = size(px(280.0), px(240.0));
+pub(super) const OVERLAY_BORDER: Pixels = px(1.0);
+pub(super) const OVERLAY_TOOLBAR_HEIGHT: Pixels = px(44.0);
+pub(super) const OVERLAY_HISTORY_PADDING: Size<Pixels> = size(px(12.0), px(10.0));
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct WorkArea {
     pub bounds: Bounds<Pixels>,
     pub display_bounds: Bounds<Pixels>,
     pub display_id: DisplayId,
-    // The legacy X11 host constrains panel thickness in native work-area pixels.
-    panel_pixel_scale: f32,
 }
 
 pub fn work_area(snapshot: Option<&WorkAreaSnapshot>, cx: &App) -> Result<WorkArea> {
@@ -28,19 +31,19 @@ pub fn work_area(snapshot: Option<&WorkAreaSnapshot>, cx: &App) -> Result<WorkAr
             let bounds = Bounds::new(screen.origin + point(px(area.x as f32 / scale), px(area.y as f32 / scale)),
                 size(px(area.width as f32 / scale), px(area.height as f32 / scale)));
             validate(bounds)?;
-            return Ok(WorkArea { bounds, display_bounds: screen, display_id: display.id(), panel_pixel_scale: scale });
+            return Ok(WorkArea { bounds, display_bounds: screen, display_id: display.id() });
         }
         let bounds = Bounds::new(point(px(area.x as f32), px(area.y as f32)), size(px(area.width as f32), px(area.height as f32)));
         let center = bounds.center();
         let display = cx.displays().into_iter().find(|display| display.bounds().contains(&center))
             .ok_or_else(|| Error::Platform("无法匹配光标所在的显示器".into()))?;
-        return Ok(WorkArea { bounds, display_bounds: display.bounds(), display_id: display.id(), panel_pixel_scale: 1.0 });
+        return Ok(WorkArea { bounds, display_bounds: display.bounds(), display_id: display.id() });
     }
     let display = cx.display_under_cursor().map_err(|error| Error::Platform(format!("读取光标所在显示器失败：{error}").into()))?
         .or_else(|| cx.primary_display()).ok_or_else(|| Error::Platform("没有可用的显示器".into()))?;
     let bounds = display.visible_bounds();
     validate(bounds)?;
-    Ok(WorkArea { bounds, display_bounds: display.bounds(), display_id: display.id(), panel_pixel_scale: 1.0 })
+    Ok(WorkArea { bounds, display_bounds: display.bounds(), display_id: display.id() })
 }
 
 pub fn settings_options(work: WorkArea) -> Result<WindowOptions> {
@@ -68,23 +71,39 @@ pub fn settings_options(work: WorkArea) -> Result<WindowOptions> {
     })
 }
 
+fn overlay_history_insets() -> Size<Pixels> {
+    size(
+        (OVERLAY_BORDER + OVERLAY_HISTORY_PADDING.width) * 2.0,
+        (OVERLAY_BORDER + OVERLAY_HISTORY_PADDING.height) * 2.0 + OVERLAY_TOOLBAR_HEIGHT,
+    )
+}
+
+pub(super) fn overlay_history_size(viewport: Size<Pixels>) -> Size<Pixels> {
+    let insets = overlay_history_insets();
+    size((viewport.width - insets.width).max(px(1.0)), (viewport.height - insets.height).max(px(1.0)))
+}
+
+pub(super) fn overlay_card_size(viewport: Size<Pixels>) -> Size<Pixels> {
+    let history = overlay_history_size(viewport);
+    size(OVERLAY_CARD_SIZE.width.min(history.width), OVERLAY_CARD_SIZE.height.min(history.height))
+}
+
 pub fn overlay_bounds(work: WorkArea, position: OverlayPosition) -> Result<Bounds<Pixels>> {
     validate(work.bounds)?;
-    let width = f32::from(work.bounds.size.width);
-    let height = f32::from(work.bounds.size.height);
-    let scale = work.panel_pixel_scale;
-    let thickness = (height * scale * 0.36).round().clamp(260.0, 480.0) / scale;
+    let insets = overlay_history_insets();
+    let panel_width = (OVERLAY_CARD_SIZE.width + insets.width).min(work.bounds.size.width);
+    let panel_height = (OVERLAY_CARD_SIZE.height + insets.height).min(work.bounds.size.height);
     let mut bounds = work.bounds;
     match position {
-        OverlayPosition::Top => bounds.size.height = px(thickness.min(height)),
+        OverlayPosition::Top => bounds.size.height = panel_height,
         OverlayPosition::Bottom => {
-            bounds.size.height = px(thickness.min(height));
-            bounds.origin.y += work.bounds.size.height - bounds.size.height;
+            bounds.size.height = panel_height;
+            bounds.origin.y += work.bounds.size.height - panel_height;
         }
-        OverlayPosition::Left => bounds.size.width = px(thickness.min(width)),
+        OverlayPosition::Left => bounds.size.width = panel_width,
         OverlayPosition::Right => {
-            bounds.size.width = px(thickness.min(width));
-            bounds.origin.x += work.bounds.size.width - bounds.size.width;
+            bounds.size.width = panel_width;
+            bounds.origin.x += work.bounds.size.width - panel_width;
         }
     }
     Ok(bounds)

@@ -10,7 +10,7 @@ const COLORS: [u32; 10] = [0x3b82f6, 0x10b981, 0x8b5cf6, 0xf59e0b, 0xef4444, 0x0
 struct TagEditor {
     context: PaneContext, owner: WeakEntity<super::TagsPane>, id: Option<TagId>, name: Entity<InputState>, description: Entity<TextareaState>,
     picker: Entity<ColorPickerState>, saving: bool, open: bool, error: Option<SharedString>, invalid_name: bool,
-    dialog: Option<DialogHandle>, subscriptions: Vec<Subscription>,
+    dialog: Option<DialogHandle>, _subscriptions: Vec<Subscription>,
 }
 pub fn open(context: PaneContext, tag: Option<Tag>, owner: WeakEntity<super::TagsPane>, window: &mut Window, cx: &mut App) {
     let editing = tag.is_some();
@@ -51,7 +51,7 @@ impl TagEditor {
             cx.observe(&context.configuration, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
         ];
-        Self { context, owner, id: tag.as_ref().map(|tag| tag.id), name, description, picker, saving: false, open: true, error: None, invalid_name: false, dialog: None, subscriptions }
+        Self { context, owner, id: tag.as_ref().map(|tag| tag.id), name, description, picker, saving: false, open: true, error: None, invalid_name: false, dialog: None, _subscriptions: subscriptions }
     }
     fn select_color(&mut self, color: u32, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving { return; }

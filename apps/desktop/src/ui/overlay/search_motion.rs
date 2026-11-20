@@ -93,14 +93,20 @@ impl OverlayView {
         if self.search_visible == visible { return; }
         self.search_motion.begin(visible, self.dimensions.width, cx.background_executor().now(), cx.reduce_motion());
         self.search_visible = visible;
-        if !visible { self.search_hovered = false; self.clear_query(window, cx); }
-        // The collapsed editor remains mounted and focused, so typing and IME
-        // input do not wait for the visual transition to finish.
-        self.search.update(cx, |state, cx| state.focus(window, cx));
+        if visible {
+            self.search.update(cx, |state, cx| state.focus(window, cx));
+        } else {
+            self.search_hovered = false;
+            self.clear_query(window, cx);
+            self.focus.focus(window, cx);
+        }
         cx.notify();
     }
 
     pub(super) fn reveal_search_for_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.phase, Phase::Opening | Phase::Opened) { self.set_search_visible(true, window, cx); }
+        if matches!(self.phase, Phase::Opening | Phase::Opened) {
+            self.set_search_visible(true, window, cx);
+            if self.focus.is_focused(window) { self.search.update(cx, |state, cx| state.focus(window, cx)); }
+        }
     }
 }

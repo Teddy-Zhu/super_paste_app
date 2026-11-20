@@ -32,6 +32,7 @@ pub(crate) struct ActiveWindow {
     pub id: String,
     pub name: String,
     pub path: Option<String>,
+    #[cfg(not(target_os = "linux"))]
     pub native: Option<x_win::WindowInfo>,
     pub process_id: Option<u32>,
 }
@@ -52,7 +53,6 @@ fn current() -> Result<ActiveWindow, String> {
             id: window.id,
             name: window.class_name,
             path,
-            native: None,
             process_id: Some(window.pid),
         });
     }
@@ -69,6 +69,7 @@ fn current() -> Result<ActiveWindow, String> {
         name: window.info.name.clone(),
         path: (!window.info.path.is_empty()).then(|| window.info.path.clone()),
         process_id: Some(window.info.process_id),
+        #[cfg(not(target_os = "linux"))]
         native: Some(window),
     })
 }
@@ -529,7 +530,6 @@ fn apply_activation(
                 id: window.id,
                 name,
                 path,
-                native: None,
                 process_id: Some(window.pid),
             };
             if frozen_now {

@@ -4,26 +4,30 @@ use gpui_kit::component::WindowExt;
 use super_paste_core::{Error, clipboard::{RestoreMode, QrAction}};
 use super_paste_format::{HistoryQuery, RecordId};
 use tokio_util::sync::CancellationToken;
+use crate::ui::geometry::{overlay_card_size, overlay_history_size};
 use super::{OverlayView, Phase, reader::Reply};
 
 #[derive(Clone, Copy)]
-enum Anchor { Current, First, Last }
-#[derive(Clone, Copy)]
-struct SelectionStep { anchor: Anchor, delta: isize }
+enum SelectionStep { Card(isize), Page(isize), First, Last }
 #[derive(Default)]
 pub(super) struct PendingSelection { steps: Vec<SelectionStep> }
 impl PendingSelection {
     fn push(&mut self, step: SelectionStep) {
-        if !matches!(step.anchor, Anchor::Current) { self.steps.clear(); }
+        if matches!(step, SelectionStep::First | SelectionStep::Last) { self.steps.clear(); }
         // Same-direction moves compose under clamping. Reversals must keep
         // their order until the new result length and selection are known.
-        if matches!(step.anchor, Anchor::Current) {
-            if let Some(last) = self.steps.last_mut().filter(|last| last.delta.signum() == step.delta.signum()) {
-                last.delta = last.delta.saturating_add(step.delta); return;
-            }
+        match (self.steps.last_mut(), step) {
+            (Some(SelectionStep::Card(previous)), SelectionStep::Card(delta))
+            | (Some(SelectionStep::Page(previous)), SelectionStep::Page(delta)) if previous.signum() == delta.signum() => {
+                *previous = previous.saturating_add(delta);
+                return;
+            },
+            _ => {},
         }
         self.steps.push(step);
     }
+
+    fn needs_history_end(&self) -> bool { matches!(self.steps.first(), Some(SelectionStep::Last)) }
 }
 pub(super) struct PendingRestore { mode: RestoreMode, index: Option<usize> }
 #[derive(Clone, Copy)]
@@ -69,7 +73,7 @@ impl OverlayView {
         if !self.entries.iter().any(|entry| removed.contains(&entry.id)) { return false; }
         self.previews.retain(|id, _| !removed.contains(id));
         let offset = self.scroll.offset();
-        let extent = if self.vertical() { self.card_size().height + px(10.0) } else { self.card_size().width + px(10.0) };
+        let extent = self.list_item_extent();
         let distance = -f32::from(if self.vertical() { offset.y } else { offset.x });
         let anchor_index = (distance.max(0.0) / f32::from(extent)).floor() as usize;
         let preceding = |index: usize| self.entries.iter().take(index).filter(|entry| !removed.contains(&entry.id)).count();
@@ -90,7 +94,9 @@ impl OverlayView {
         if self.services.is_shutting_down() || self.phase == Phase::Hidden { return; }
         if self.loading { self.reload_pending |= !append; return; }
         if append && (self.cursor.is_none() || self.filter_changed || self.reload_pending || self.debounce.is_some()) { return; }
-        let target_len = if append || self.filter_changed { 24 } else { self.entries.len().max(self.initial_limit).max(24) };
+        let target_len = if append {
+            if self.pending_selection.as_ref().is_some_and(PendingSelection::needs_history_end) { 256 } else { 24 }
+        } else if self.filter_changed { 24 } else { self.entries.len().max(self.initial_limit).max(24) };
         let query = HistoryQuery { search: self.query.clone(),
             tag_ids: self.tags.selected.into_iter().collect(),
             cursor: if append { self.cursor.clone() } else { None },
@@ -129,11 +135,11 @@ impl OverlayView {
                     changed = self.entries.len() != before;
                 } else {
                     let selected_index = self.entries.iter().position(|entry| Some(entry.id) == self.selected).unwrap_or(0);
-                    let offset = self.scroll.offset(); let extent = if self.vertical() { self.card_size().height + px(10.0) } else { self.card_size().width + px(10.0) };
+                    let offset = self.scroll.offset(); let extent = self.list_item_extent();
                     let distance = -f32::from(if self.vertical() { offset.y } else { offset.x });
                     let anchor_index = (distance.max(0.0) / f32::from(extent)).floor() as usize;
                     let anchor = self.entries.get(anchor_index).map(|entry| entry.id);
-                    let follow_head = offset == Point::default() && self.entries.first().is_some_and(|entry| Some(entry.id) == self.selected);
+                    let follow_head = self.phase != Phase::Closing && offset == Point::default() && self.entries.first().is_some_and(|entry| Some(entry.id) == self.selected);
                     let reordered = self.entries.len() != page.entries.len() || self.entries.iter().zip(&page.entries).any(|(old, new)| old.id != new.id);
                     let prefix = self.entries.iter().zip(&page.entries).take_while(|(old, new)| Arc::ptr_eq(old, new)).count();
                     if prefix != self.entries.len() || prefix != page.entries.len() {
@@ -146,7 +152,7 @@ impl OverlayView {
                         notify = true;
                     } else if reordered {
                         if !self.entries.iter().any(|entry| Some(entry.id) == self.selected) { self.selected = self.entries.get(selected_index.min(self.entries.len().saturating_sub(1))).map(|entry| entry.id); }
-                        if let Some(index) = anchor.and_then(|id| self.entries.iter().position(|entry| entry.id == id)) {
+                        if offset != Point::default() && let Some(index) = anchor.and_then(|id| self.entries.iter().position(|entry| entry.id == id)) {
                             let distance = px(index as f32 * f32::from(extent) + distance - anchor_index as f32 * f32::from(extent));
                             self.scroll.set_offset(if self.vertical() { point(offset.x, -distance) } else { point(-distance, offset.y) });
                         }
@@ -160,7 +166,8 @@ impl OverlayView {
                 }
                 notify |= changed;
                 tracing::debug!(changed, rows = self.entries.len(), "应用历史窗口差异");
-                if let Some(pending) = self.pending_selection.take() { notify = true; if !self.apply_selection(pending.steps, cx) { self.pending_confirm = None; } }
+                if self.phase == Phase::Preparing { self.reveal_open_selection(); }
+                if self.pending_selection.is_some() { notify = true; }
             }
             Err(error) => {
                 tracing::warn!(%error, "读取剪贴板历史失败"); self.error = Some(error.to_string().into());
@@ -170,7 +177,12 @@ impl OverlayView {
         }
         if self.phase == Phase::Preparing { if let Err(error) = self.begin_preview_preparation(window, cx) { self.fail(error, window, cx); return; } }
         if self.reload_pending && self.phase != Phase::Preparing { self.refresh(window, cx); }
-        else if !self.loading { if let Some(pending) = self.pending_confirm.take() { self.restore_at(pending.mode, pending.index, window, cx); } }
+        else {
+            self.advance_selection(window, cx);
+            if !self.loading && self.pending_selection.is_none() {
+                if let Some(pending) = self.pending_confirm.take() { self.restore_at(pending.mode, pending.index, window, cx); }
+            }
+        }
         if notify { cx.notify(); }
     }
     pub(super) fn update_sizes(&mut self) {
@@ -180,13 +192,14 @@ impl OverlayView {
     }
     pub(super) fn list_item_size(&self) -> Size<Pixels> {
         let card = self.card_size();
-        if self.vertical() { size((self.dimensions.width - px(26.0)).max(px(1.0)), card.height + px(10.0)) }
+        if self.vertical() { size(overlay_history_size(self.dimensions).width, card.height + px(10.0)) }
             else { size(card.width + px(10.0), card.height) }
     }
-    pub(super) fn card_size(&self) -> Size<Pixels> {
-        let width = (self.dimensions.width - px(26.0)).min(px(300.0)).max(px(1.0));
-        size(width, if self.vertical() { width } else { (self.dimensions.height - px(66.0)).max(px(1.0)) })
+    pub(super) fn list_item_extent(&self) -> Pixels {
+        let item = self.list_item_size();
+        if self.vertical() { item.height } else { item.width }
     }
+    pub(super) fn card_size(&self) -> Size<Pixels> { overlay_card_size(self.dimensions) }
     pub(super) fn search_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.search.read(cx).value().is_empty() { self.reveal_search_for_input(window, cx); }
         // Preedit text never becomes a query identity or clears the committed
@@ -222,26 +235,47 @@ impl OverlayView {
         self.filter_changed = true; self.cursor = None; self.initial_limit = 24;
         self.error = None;
     }
-    fn apply_selection(&mut self, steps: impl IntoIterator<Item = SelectionStep>, cx: &App) -> bool {
-        if self.entries.is_empty() { return false; }
-        let last = self.entries.len().saturating_sub(1);
+    fn advance_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading && !self.appending || self.debounce.is_some() || self.reload_pending || self.filter_changed { return; }
+        let Some(pending) = self.pending_selection.take() else { return; };
+        let Some(last) = self.entries.len().checked_sub(1) else { self.pending_confirm = None; return; };
+        let Some(&final_step) = pending.steps.last() else { return; };
         let mut index = self.entries.iter().position(|entry| Some(entry.id) == self.selected).unwrap_or(0);
-        for step in steps {
-            let base = match step.anchor { Anchor::Current => index, Anchor::First => 0, Anchor::Last => last };
-            index = base.saturating_add_signed(step.delta).min(last);
+        let page_size = self.cards_per_page();
+        for &step in &pending.steps {
+            let next = match step {
+                SelectionStep::Card(delta) => index.saturating_add_signed(delta),
+                SelectionStep::Page(delta) => index.saturating_add_signed(delta.saturating_mul(page_size as isize)),
+                SelectionStep::First => 0,
+                SelectionStep::Last => last,
+            };
+            if self.cursor.is_some() && (next > last || matches!(step, SelectionStep::Last)) {
+                self.pending_selection = Some(pending);
+                if !self.loading { self.request(true, window, cx); }
+                return;
+            }
+            index = next.min(last);
         }
-        self.selected = self.entries.get(index).map(|entry| entry.id);
-        self.reveal_selection(index, cx);
-        true
+        self.selected = Some(self.entries[index].id);
+        match final_step {
+            SelectionStep::First => self.reset_history_scroll(),
+            SelectionStep::Last => {
+                self.scrolling.stop();
+                self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            },
+            SelectionStep::Page(_) => self.reveal_page(index, page_size, cx),
+            SelectionStep::Card(_) => self.reveal_selection(index, cx),
+        }
+        if !self.loading && self.pending_confirm.is_none() && last - index < 5 { self.request(true, window, cx); }
     }
-    fn navigate(&mut self, anchor: Anchor, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+    fn navigate(&mut self, step: SelectionStep, window: &mut Window, cx: &mut Context<Self>) {
         if self.restoring.is_some() || self.pending_confirm.is_some() { return; }
-        let pending = SelectionStep { anchor, delta };
-        if self.loading && !self.appending || self.debounce.is_some() {
-            self.pending_selection.get_or_insert_with(PendingSelection::default).push(pending);
-            if self.debounce.take().is_some() { self.request(false, window, cx); }
-        } else { self.apply_selection(std::iter::once(pending), cx); }
-        if !self.loading && self.entries.len().saturating_sub(self.entries.iter().position(|entry| Some(entry.id) == self.selected).unwrap_or(0)) <= 5 { self.request(true, window, cx); }
+        self.pending_selection.get_or_insert_with(PendingSelection::default).push(step);
+        if self.debounce.take().is_some() || !self.loading && (self.filter_changed || self.reload_pending) {
+            self.request(false, window, cx);
+        } else {
+            self.advance_selection(window, cx);
+        }
         cx.notify();
     }
     pub(super) fn restore_selected(&mut self, mode: RestoreMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -249,7 +283,7 @@ impl OverlayView {
     }
     fn restore_at(&mut self, mode: RestoreMode, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         if self.restoring.is_some() || self.pending_confirm.is_some() || !matches!(self.phase, Phase::Opening | Phase::Opened) || self.search.read(cx).is_composing() { return; }
-        if self.loading && !self.appending || self.debounce.is_some() {
+        if self.loading && !self.appending || self.debounce.is_some() || self.pending_selection.is_some() {
             self.pending_confirm = Some(PendingRestore { mode, index });
             if self.debounce.take().is_some() { self.request(false, window, cx); }
             return;
@@ -285,7 +319,11 @@ impl OverlayView {
                 if this.restoring.as_ref().is_some_and(|(current, _)| *current == generation) { this.restoring = None; }
                 if this.generation != generation || !this.can_present_feedback(window) || services.is_shutting_down() { cx.notify(); return false; }
                 if result.is_ok() {
-                    this.selected = this.entries.first().map(|entry| entry.id); this.scroll.set_offset(Point::default());
+                    this.selected = match action {
+                        RecordAction::Restore(_) => Some(id),
+                        RecordAction::Qr(_) => this.entries.first().map(|entry| entry.id),
+                    };
+                    this.reset_history_scroll();
                     this.close(window, cx); this.normalize_after_close = Some(this.generation);
                 }
                 if let Some(message) = &failure { crate::ui::dialogs::message(message.clone(), window, cx); }
@@ -308,9 +346,26 @@ impl OverlayView {
                 if !self.search.read(cx).value().is_empty() { self.set_search_visible(true, window, cx); self.clear_query(window, cx); self.search.update(cx, |state, cx| state.focus(window, cx)); }
                 else if self.search_visible { self.set_search_visible(false, window, cx); } else { self.close(window, cx); } true
             },
-            "left" | "right" => { let delta = if key.key == "left" { -1 } else { 1 } * if modifier { 5 } else { 1 }; self.navigate(Anchor::Current, delta, window, cx); true },
-            "up" | "down" => { self.navigate(if modifier { if key.key == "up" { Anchor::First } else { Anchor::Last } } else { Anchor::Current }, if modifier { 0 } else if key.key == "up" { -1 } else { 1 }, window, cx); true },
-            "home" | "end" if modifier && !input => { self.navigate(if key.key == "home" { Anchor::First } else { Anchor::Last }, 0, window, cx); true },
+            "left" | "right" => {
+                let direction = if key.key == "left" { -1 } else { 1 };
+                let step = if modifier { SelectionStep::Page(direction) } else { SelectionStep::Card(direction) };
+                self.navigate(step, window, cx);
+                true
+            },
+            "up" | "down" => {
+                let step = match (modifier, key.key.as_str()) {
+                    (true, "up") => SelectionStep::First,
+                    (true, _) => SelectionStep::Last,
+                    (false, "up") => SelectionStep::Card(-1),
+                    (false, _) => SelectionStep::Card(1),
+                };
+                self.navigate(step, window, cx);
+                true
+            },
+            "home" | "end" if modifier && !input => {
+                self.navigate(if key.key == "home" { SelectionStep::First } else { SelectionStep::Last }, window, cx);
+                true
+            },
             "enter" if input || self.focus.is_focused(window) => { if !event.is_held { self.restore_selected(RestoreMode::Original, window, cx); } true },
             _ => false,
         };

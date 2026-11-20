@@ -7,10 +7,17 @@ use super_paste_format::{HistoryEntry, PrimaryType, RecordId};
 use crate::ui::{icon, palette::Palette};
 use super::OverlayView;
 
+const CARD_PADDING: Pixels = px(1.0);
+const HEADER_HEIGHT: Pixels = px(68.0);
+const TOOLBAR_HEIGHT: Pixels = px(26.0);
+const BODY_PADDING: Pixels = px(12.0);
+const FOOTER_HEIGHT: Pixels = px(40.0);
+
 impl OverlayView {
     pub(super) fn render_card(&self, index: usize, entry: &HistoryEntry, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = entry.id; let selected = self.selected == Some(id); let hovered = self.hovered_card == Some(id); let pressed = self.pressed_card == Some(id);
         let extent = self.card_size(); let model = self.previews.get(&id).and_then(|preview| preview.model.as_deref());
+        let body_height = extent.height - HEADER_HEIGHT - TOOLBAR_HEIGHT - FOOTER_HEIGHT - (CARD_PADDING + BODY_PADDING) * 2.0;
         let kind = model.map_or_else(|| primary_kind(entry.primary_type), |model| model.kind);
         let card_id = SharedString::from(format!("card-{id}"));
         let policy = Transition::new(Duration::from_millis(100)).easing(Easing::CubicBezier { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1.0 });
@@ -19,7 +26,8 @@ impl OverlayView {
         let shadow = transition((card_id.clone(), "shadow"), if !pressed && (hovered || selected) { 1.0_f32 } else { 0.0 }, policy, window, cx);
         let alpha = if p.dark { 0.16 + 0.08 * shadow } else { 0.04 + 0.04 * shadow };
         let frame = div().absolute().inset_0().rounded(px(4.0)).border_color(Hsla::from(color)).border(px(if selected { 3.0 } else if hovered { 2.0 } else { 1.0 }));
-        div().id(card_id).relative().w(extent.width).h(extent.height).p(px(1.0)).rounded(px(4.0)).overflow_hidden().bg(p.bg_primary)
+        div().id(card_id).role(Role::Group).when(selected, |card| card.aria_active_descendant())
+            .relative().w(extent.width).h(extent.height).p(CARD_PADDING).rounded(px(4.0)).overflow_hidden().bg(p.bg_primary)
             .shadow(vec![BoxShadow { color: black().opacity(alpha), offset: point(px(0.0), px(1.0)), blur_radius: px(2.0 + shadow), spread_radius: px(0.0), inset: false }])
             .cursor(if self.scrolling.dragging() { CursorStyle::ClosedHand } else { CursorStyle::PointingHand }).flex().flex_col()
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
@@ -29,18 +37,22 @@ impl OverlayView {
             }))
             .on_click(cx.listener(move |this, event, window, cx| {
                 if this.scrolling.suppress(event) { cx.stop_propagation(); return; }
-                this.selected = Some(id); this.restore_record(id, RestoreMode::Original, window, cx);
+                this.selected = Some(id);
+                this.reset_history_scroll();
+                this.restore_record(id, RestoreMode::Original, window, cx);
+                cx.notify();
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, window, cx| { this.record_menu(id, event.position, p, window, cx); cx.stop_propagation(); }))
             .child(self.card_header(entry, kind, p, if selected || pressed { p.selection_hover } else if hovered { p.selection } else { p.bg_primary }))
             .child(self.card_toolbar(entry, kind.label(), p, window, cx))
-            .child(div().flex_1().min_h_0().overflow_hidden().p(px(12.0)).text_size(px(13.0)).line_height(px(19.5)).child(self.card_content(entry, p, window, cx)))
+            .child(div().flex_1().min_h_0().overflow_hidden().p(BODY_PADDING).text_size(px(13.0)).line_height(px(19.5))
+                .child(self.card_content(entry, body_height, p, window, cx)))
             .child(self.card_footer(index, entry, model, p, window, cx))
             .child(frame).into_any_element()
     }
     fn card_header(&self, entry: &HistoryEntry, kind: PreviewKind, p: Palette, background: Hsla) -> Div {
         let color = type_color(kind, p);
-        div().h(px(68.0)).min_h_0().flex_shrink_0().px(px(12.0)).pt(px(10.0)).pb(px(8.0)).flex().items_center().justify_between().gap(px(12.0)).bg(background)
+        div().h(HEADER_HEIGHT).min_h_0().flex_shrink_0().px(px(12.0)).pt(px(10.0)).pb(px(8.0)).flex().items_center().justify_between().gap(px(12.0)).bg(background)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(5.0))
                 .child(div().min_w_0().flex().items_center().gap(px(6.0))
                     .child(div().flex_shrink_0().flex().items_center().gap(px(6.0)).text_size(px(11.0)).line_height(px(15.0)).font_weight(FontWeight::SEMIBOLD).text_color(color)
@@ -56,7 +68,7 @@ impl OverlayView {
         let title = format!("内容格式 · {}", if formats.is_empty() { label } else { &formats });
         let focus = window.use_keyed_state(format!("card-{id}-details-focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let loading = self.details_loading(id);
-        div().h(px(26.0)).min_h_0().flex_shrink_0().px(px(10.0)).pb(px(5.0)).flex().items_center().gap(px(6.0)).border_b_1().border_color(p.border_light)
+        div().h(TOOLBAR_HEIGHT).min_h_0().flex_shrink_0().px(px(10.0)).pb(px(5.0)).flex().items_center().gap(px(6.0)).border_b_1().border_color(p.border_light)
             .child(div().id("formats").flex_1().min_w_0().text_ellipsis().text_size(px(11.0)).text_color(p.text_tertiary).tooltip(hint(title.into())).child(formats))
             .when(!entry.formats.is_empty(), |bar| bar.child(Button::new("details").accessibility_label("详情").disabled(loading).track_focus(&focus)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -73,7 +85,7 @@ impl OverlayView {
     fn card_footer(&self, index: usize, entry: &HistoryEntry, model: Option<&PreviewModel>, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let summary = card_summary(entry, model);
         let tags: SharedString = entry.tags.iter().map(|tag| tag.name.as_ref()).collect::<Vec<_>>().join("、").into();
-        div().h(px(40.0)).min_h_0().flex_shrink_0().px(px(10.0)).py(px(8.0)).flex().items_center().gap(px(7.0)).border_t_1().border_color(p.border_light).bg(p.bg_tertiary)
+        div().h(FOOTER_HEIGHT).min_h_0().flex_shrink_0().px(px(10.0)).py(px(8.0)).flex().items_center().gap(px(7.0)).border_t_1().border_color(p.border_light).bg(p.bg_tertiary)
             .when(!entry.tags.is_empty(), |footer| footer.child(div().id("tags").flex().items_center().gap(px(3.0)).flex_shrink_0().tooltip(hint(tags))
                 .children(entry.tags.iter().take(3).map(|tag| div().size(px(7.0)).rounded_full().border_1().border_color(p.bg_primary)
                     .bg(u32::from_str_radix(tag.color.trim_start_matches('#'), 16).map(rgb).map(Hsla::from).unwrap_or(p.primary))))

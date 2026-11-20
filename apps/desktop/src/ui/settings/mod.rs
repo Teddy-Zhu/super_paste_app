@@ -42,7 +42,8 @@ impl PaneContext {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section { General, Sync, Ocr, Mcp, Tags, Statistics, Shortcuts, Debug, About }
 impl Section {
-    const ALL: [Self; 9] = [Self::General, Self::Sync, Self::Ocr, Self::Mcp, Self::Tags, Self::Statistics, Self::Shortcuts, Self::Debug, Self::About];
+    const PREFERENCES: [Self; 7] = [Self::General, Self::Sync, Self::Ocr, Self::Mcp, Self::Tags, Self::Statistics, Self::Shortcuts];
+    const SUPPORT: [Self; 2] = [Self::Debug, Self::About];
     fn title(self) -> &'static str {
         match self {
             Self::General => "通用设置", Self::Sync => "同步设置", Self::Ocr => "OCR 设置", Self::Mcp => "MCP 服务",
@@ -77,7 +78,7 @@ pub struct SettingsView {
     body: AnyView,
     body_generation: u64,
     animate_body: bool,
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsView {
@@ -105,10 +106,39 @@ impl SettingsView {
             }),
         ];
         let body = Section::General.create(context.clone(), window, cx);
-        Self { context, section: Section::General, body_section: Section::General, body, body_generation: 0, animate_body: false, subscriptions }
+        Self { context, section: Section::General, body_section: Section::General, body, body_generation: 0, animate_body: false, _subscriptions: subscriptions }
     }
 
     fn select(&mut self, section: Section, cx: &mut Context<Self>) { self.section = section; cx.notify(); }
+
+    fn sidebar(&self, p: Palette, active: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let item = |section: Section| {
+            let selected = self.section == section;
+            let background = if active { p.selection } else { p.selection_inactive };
+            let text_color = if selected && active { p.primary } else { p.text_primary };
+            let icon_color = if selected && active { p.primary } else { p.text_secondary };
+            Button::new(("section", section as usize))
+                .accessibility_label(section.title())
+                .aria_toggled(if selected { Toggled::True } else { Toggled::False })
+                .w_full().h(px(32.0)).flex_shrink_0().justify_start().gap(px(8.0)).px(px(8.0))
+                .rounded(px(6.0)).border_1().border_color(transparent_black()).cursor_pointer()
+                .when(selected, |button| button.bg(background))
+                .hover(move |style| style.bg(if selected { p.selection_hover } else { p.control_hover }))
+                .active(move |style| style.bg(p.control_active))
+                .focus_visible(move |style| style.border_color(p.primary))
+                .child(icon(section.icon(), 16.0).flex_shrink_0().text_color(icon_color))
+                .child(div().min_w_0().truncate().text_size(px(13.0)).line_height(px(18.0)).text_color(text_color)
+                    .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).child(section.title()))
+                .on_click(cx.listener(move |this, _, _, cx| this.select(section, cx)))
+        };
+        div().id("settings-sidebar").role(Role::Navigation).aria_label("设置导航")
+            .w(px(132.0)).flex_shrink_0().h_full().overflow_y_scroll()
+            .p(px(8.0)).bg(p.sidebar).border_r_1().border_color(p.border_medium)
+            .child(div().flex().flex_col().gap(px(2.0))
+                .children(Section::PREFERENCES.into_iter().map(&item))
+                .child(div().mx(px(8.0)).my(px(5.0)).h(px(1.0)).bg(p.border_light))
+                .children(Section::SUPPORT.into_iter().map(item)))
+    }
 
     fn titlebar(&self, p: Palette, active: bool, window: &Window) -> Div {
         let controls = [
@@ -149,7 +179,6 @@ impl Render for SettingsView {
         let configuration_error = self.context.configuration.read(cx).error();
         let credential_cleanup_warning = self.context.configuration.read(cx).credential_cleanup_warning();
         let active = window.is_window_active();
-        let compact = window.viewport_size().width < px(900.0);
         let mut leaving = self.body_section != self.section;
         let duration = if leaving { 100 } else if self.animate_body { 150 } else { 0 };
         let mut presence = Presence::new((self.body_generation, "settings-page"), !leaving)
@@ -163,33 +192,11 @@ impl Render for SettingsView {
             presence = Presence::new((self.body_generation, "settings-page"), true)
                 .transition(Transition::new(Duration::from_millis(150)).easing(Easing::Ease)).sample(window, cx);
         }
-        let navigation = Section::ALL.into_iter().enumerate().map(|(index, section)| {
-            let selected = self.section == section;
-            let color = if selected && active { p.primary } else { p.text_secondary };
-            let background = if selected { if active { p.selection } else { p.selection_inactive } } else { Hsla::transparent_black() };
-            Button::new(("section", index)).relative().w_full().min_h(px(34.0)).py(px(7.0)).px(px(10.0))
-                .flex().items_center().border_1().rounded(px(6.0)).cursor_pointer()
-                .border_color(if selected && active { p.border_medium } else { Hsla::transparent_black() })
-                .bg(background).text_color(color)
-                .hover(move |style| style.bg(if selected { p.selection_hover } else { p.control_active })
-                    .border_color(if selected { p.primary } else { Hsla::transparent_black() }))
-                .active(move |style| style.bg(p.control_active))
-                .when(section == Section::Debug, |button| button.mt(px(18.0)).child(div().absolute().top(px(-11.0)).left(px(8.0)).right(px(8.0)).h(px(1.0)).bg(p.border_medium)))
-                .child(icon(section.icon(), 17.0).mr(px(9.0)).text_color(color))
-                .child(div().text_size(px(13.0)).font_weight(FontWeight::MEDIUM).child(section.title()))
-                .when(selected, move |button| button.child(div().absolute().left(px(-1.0)).top(px(9.0)).bottom(px(9.0))
-                    .w(px(3.0)).rounded(px(2.0)).bg(p.primary).opacity(if active { 1.0 } else { 0.4 })))
-                .on_click(cx.listener(move |this, _, _, cx| this.select(section, cx)))
-        }).collect::<Vec<_>>();
         div().size_full().relative().flex().flex_col().overflow_hidden().bg(p.window).text_color(p.text_primary)
             .text_size(px(13.0)).line_height(relative(1.4))
             .child(self.titlebar(p, active, window))
             .child(div().flex_1().min_h_0().flex().overflow_hidden()
-                .child(div().id("settings-sidebar").w(px(if compact { 158.0 } else { 184.0 })).flex_shrink_0().h_full().flex().flex_col()
-                    .pt(px(18.0)).pb(px(12.0)).px(px(if compact { 8.0 } else { 10.0 })).bg(p.sidebar)
-                    .border_r_1().border_color(p.border_medium).overflow_y_scroll()
-                    .child(div().px(px(10.0)).pb(px(12.0)).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.text_secondary).child("偏好设置"))
-                    .child(div().flex_1().flex().flex_col().gap(px(3.0)).children(navigation)))
+                .child(self.sidebar(p, active, cx))
                 .child(div().relative().flex_1().min_w_0().min_h_0().flex().flex_col().overflow_hidden().bg(p.bg_tertiary)
                     .when(!window.is_maximized(), |content| content.pr(px(5.0)).pb(px(5.0)))
                     .when_some(configuration_error, |content, error| content.child(div().id("configuration-error").role(Role::Alert).py(px(12.0)).px(px(16.0)).mb(px(16.0))

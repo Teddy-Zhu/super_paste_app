@@ -11,7 +11,7 @@ mod editor;
 pub struct TagsPane {
     context: PaneContext, tags: Arc<[Tag]>, loading: bool, reload_requested: bool,
     visible: bool, read_generation: u64, read_cancel: Option<DropGuard>, read_task: Option<Task<()>>,
-    error: Option<SharedString>, operation_error: Option<SharedString>, deleting: Option<TagId>, subscriptions: Vec<Subscription>, event_task: Task<()>,
+    error: Option<SharedString>, operation_error: Option<SharedString>, deleting: Option<TagId>, _subscriptions: Vec<Subscription>, _event_task: Task<()>,
 }
 impl TagsPane {
     pub fn new(context: PaneContext, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -34,7 +34,7 @@ impl TagsPane {
         ];
         let mut pane = Self { context, tags: Arc::from([]), loading: false, reload_requested: false,
             visible: window.is_visible(), read_generation: 0, read_cancel: None, read_task: None,
-            error: None, operation_error: None, deleting: None, subscriptions, event_task };
+            error: None, operation_error: None, deleting: None, _subscriptions: subscriptions, _event_task: event_task };
         pane.reload(cx);
         pane
     }

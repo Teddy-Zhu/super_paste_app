@@ -33,6 +33,8 @@ Arch Linux 可通过 AUR 安装。 [super-paste-bin](https://aur.archlinux.org/p
 2. 在其他应用中复制内容，再打开粘贴面板浏览或搜索历史记录。
 3. 选择历史记录，将内容写回系统剪贴板，然后在目标应用中粘贴。
 
+打开粘贴面板时会定位到当前选中的卡片。按住 Ctrl（macOS 上也可用 Cmd）再按 ← 或 → 可翻页，按 ↑ 或 ↓ 可跳到第一张或最后一张卡片。
+
 | 命令 | 用途 |
 | --- | --- |
 | `super-paste --toggle-overlay` | 打开或关闭粘贴面板 |

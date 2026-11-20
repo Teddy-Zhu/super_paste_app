@@ -19,7 +19,6 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 use sum_tree::Bias;
-use unicode_segmentation::*;
 
 use super::{
     DiagnosticSet, DisplayMap, InputContextMenuCapabilities, InputEditorStyle,
@@ -2723,7 +2722,8 @@ impl<M: InputModeKind> InputBaseState<M> {
     ///
     /// Rejected when `offset` lands inside an existing selection or exactly on
     /// an existing cursor.
-    pub(super) fn add_cursor_at(&mut self, offset: usize, cx: &mut Context<Self>) {
+    #[cfg(test)]
+    fn add_cursor_at(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.add_cursor_at_caret(gpui::TextHit { index: offset, affinity: gpui::CaretAffinity::Downstream }, false, cx);
     }
 

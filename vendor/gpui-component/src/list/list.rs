@@ -598,7 +598,7 @@ where
                 div().w_full().flex_shrink_0().child(child)
             }).collect::<Vec<_>>();
             return div().relative().w_full().min_h_0()
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .child(v_flex().id("flow-rows").w_full().min_h_0()
                     .when_some(self.options.max_height, |root, height| root.max_h(height))
                     .map(|mut root| { root.style().padding = self.options.paddings.clone(); root })

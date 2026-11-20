@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 use gpui_kit::{prelude::*, *};
 use gpui_kit::component::WindowExt;
+use crate::ui::geometry::overlay_history_size;
 use super::{OverlayView, Phase};
 
 const DRAG_THRESHOLD: f32 = 6.0;
@@ -50,6 +51,13 @@ impl OverlayView {
         f32::from(if self.vertical() { position.y } else { position.x })
     }
     fn scroll_position(&self) -> f32 { -self.axis_position(self.scroll.offset()) }
+    pub(super) fn cards_per_page(&self) -> usize {
+        let viewport = self.scroll.base_handle().bounds().size;
+        let fallback = overlay_history_size(self.dimensions);
+        let (viewport, fallback) = if self.vertical() { (viewport.height, fallback.height) } else { (viewport.width, fallback.width) };
+        let viewport = if viewport > Pixels::ZERO { viewport } else { fallback };
+        ((viewport / self.list_item_extent()).floor() as usize).max(1)
+    }
     fn scroll_limit(&self) -> f32 {
         let viewport = self.scroll.base_handle().bounds().size;
         let extent = self.sizes.first().copied().unwrap_or_default();
@@ -129,16 +137,36 @@ impl OverlayView {
     fn glide(&mut self, distance: f32, duration: Duration, curve: Curve) {
         self.scrolling.animation = Some(Animation::Glide { distance, duration, started: Instant::now(), eased: 0.0, curve });
     }
+    pub(super) fn reset_history_scroll(&mut self) {
+        self.scrolling.stop();
+        self.scroll.set_offset(Point::default());
+    }
+    pub(super) fn reveal_open_selection(&mut self) {
+        if let Some(index) = self.entries.iter().position(|entry| Some(entry.id) == self.selected) {
+            self.scrolling.stop();
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+    }
+    pub(super) fn reveal_page(&mut self, index: usize, page_size: usize, cx: &App) {
+        self.scrolling.stop();
+        let first = index / page_size * page_size;
+        self.scroll_selection_to(first as f32 * self.list_item_extent().as_f32(), cx);
+    }
     pub(super) fn reveal_selection(&mut self, index: usize, cx: &App) {
         self.scrolling.stop();
         let viewport = self.scroll.base_handle().bounds().size;
         let viewport = f32::from(if self.vertical() { viewport.height } else { viewport.width });
         if viewport <= 0.0 { self.scroll.scroll_to_item(index, ScrollStrategy::Nearest); return; }
         let card = self.card_size(); let card = f32::from(if self.vertical() { card.height } else { card.width });
-        let start = self.scroll_position(); let selected = index as f32 * (card + 10.0);
-        let target = if selected < start + 40.0 { (selected - 40.0).max(0.0) }
-            else if selected + card > start + viewport - 40.0 { (selected + card - viewport + 40.0).min(self.scroll_limit()) }
+        let start = self.scroll_position(); let selected = index as f32 * self.list_item_extent().as_f32();
+        let target = if selected < start + 40.0 { selected - 40.0 }
+            else if selected + card > start + viewport - 40.0 { selected + card - viewport + 40.0 }
             else { start };
+        self.scroll_selection_to(target, cx);
+    }
+    fn scroll_selection_to(&mut self, target: f32, cx: &App) {
+        let start = self.scroll_position();
+        let target = target.clamp(0.0, self.scroll_limit());
         if (target - start).abs() > 1.0 {
             if cx.reduce_motion() { self.set_scroll_position(target); }
             else { self.glide(target - start, Duration::from_millis(300), Curve::Cubic); }

@@ -30,7 +30,6 @@ impl ModelPicker {
         Self { input, options: Arc::new(Vec::new()), list: ListState::new(0, ListAlignment::Top, px(64.0)), open: false, active: None, disabled: false, popup_height: px(8.0),
             palette, bounds: Rc::new(Cell::new(Bounds::default())), _subscription: subscription, _blur: blur }
     }
-    pub fn value(&self, cx: &App) -> SharedString { self.input.read(cx).value() }
     pub fn set_value(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.input.read(cx).value().as_ref() != value { self.input.update(cx, |input, cx| input.set_value(value.to_owned(), window, cx)); }
     }

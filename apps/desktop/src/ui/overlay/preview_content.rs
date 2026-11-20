@@ -3,13 +3,13 @@ use std::sync::Arc;
 use gpui_kit::base::{Button, TextView, TextViewState, TextViewStyle};
 use gpui_kit::base::text::editor_host::{BlockNode, InlineNode, Paragraph, TextMark};
 use gpui_kit::component::tooltip::Tooltip;
-use super_paste_core::preview::{FilePreview, PreviewBody, PreviewKind, PreviewModel, PreviewNotice, excerpt, text_whitespace};
+use super_paste_core::preview::{FilePreview, LinkPreview, PreviewBody, PreviewKind, PreviewModel, PreviewNotice, excerpt, text_whitespace};
 use super_paste_format::{HistoryEntry, RecordId};
 use crate::ui::{icon, palette::Palette, text::{normal_flow_text, preformatted_text, trimmed_normal_flow_text}};
 use super::OverlayView;
 
 impl OverlayView {
-    pub(super) fn card_content(&self, entry: &HistoryEntry, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn card_content(&self, entry: &HistoryEntry, body_height: Pixels, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = entry.id;
         let Some(preview) = self.previews.get(&id) else { return div().into_any_element(); };
         if let Some(error) = &preview.error {
@@ -61,22 +61,21 @@ impl OverlayView {
             }))).when(model.files_total > model.files.len() as u64, |body| body.child(div().flex_shrink_0().text_size(px(11.0)).text_color(p.text_tertiary).child(format!("+{} 个文件", model.files_total - model.files.len() as u64))))
             },
             PreviewBody::Color(color) => {
-                base.child(color_swatch(color, p).flex_1())
-                    .child(div().flex_shrink_0().font_family("monospace").text_size(px(18.0)).text_center().child(SharedString::from(color.original.clone())))
-                    .child(div().flex_shrink_0().font_family("monospace").text_size(px(12.0)).text_center().text_color(p.text_secondary).child(SharedString::from(color.rgb.clone())))
-                    .child(div().flex_shrink_0().flex().justify_center().gap(px(8.0)).child(color_button(id, false, preview.copying, p, cx)).child(color_button(id, true, preview.copying, p, cx)))
-                    .child(div().flex_shrink_0().h(px(16.0)).text_center().text_size(px(11.0)).line_height(px(16.0)).text_color(p.text_secondary)
-                        .id("color-copy-status").role(Role::Status).child(preview.copied.map(|format| format!("已复制 {format}")).unwrap_or_default()))
+                base.gap(px(6.0))
+                    .child(div().flex().flex_shrink_0().items_center().gap(px(10.0))
+                        .child(color_swatch(color, p).size(px(38.0)).min_h_0().flex_shrink_0())
+                        .child(div().flex_1().min_w_0().font_family("monospace")
+                            .child(div().truncate().text_size(px(14.0)).line_height(px(20.0)).child(SharedString::from(color.original.clone())))
+                            .child(div().truncate().text_size(px(11.0)).line_height(px(16.0)).text_color(p.text_secondary)
+                                .child(SharedString::from(color.rgb.clone())))))
+                    .child(div().flex().flex_shrink_0().items_center().gap(px(6.0)).line_height(px(16.0))
+                        .child(color_button(id, false, preview.copying, p, cx).flex_shrink_0())
+                        .child(color_button(id, true, preview.copying, p, cx).flex_shrink_0())
+                        .child(div().id("color-copy-status").role(Role::Status).flex_1().min_w_0().truncate()
+                            .text_size(px(11.0)).text_color(p.text_secondary)
+                            .child(preview.copied.map(|format| format!("已复制 {format}")).unwrap_or_default())))
             },
-            PreviewBody::Link(link) => base
-                .child(div().flex_shrink_0().flex().items_start().gap(px(8.0)).text_size(px(18.0)).text_color(p.type_orange)
-                    .child(icon("link-variant", 18.0).flex_shrink_0().mt(px(5.0))).child(div().flex_1().min_w_0().font_weight(FontWeight::BOLD).overflow_wrap(OverflowWrap::Anywhere).child(SharedString::from(link.host.clone()))))
-                .child(div().min_h_0().min_w_0().overflow_hidden().map(|element| preview.text.as_ref().expect("loaded links have prepared text").align(element))
-                    .child(TextView::new(&preview.text.as_ref().expect("loaded links have a path text state").state).selectable(false).scrollable(false)
-                        .style(TextViewStyle::default().with_foreground(p.text_primary))))
-                .child(div().mt_auto().min_h_0().overflow_hidden().text_size(px(11.0)).text_color(p.text_secondary)
-                    .overflow_wrap(OverflowWrap::Anywhere).map(|element| super::rich::automatic_text(element, &link.href))
-                    .child(preview.href.as_ref().expect("loaded links have prepared URL text").clone())),
+            PreviewBody::Link(link) => link_content(link, body_height, p),
             PreviewBody::Contact => base
                 .child(div().mt_auto().flex_shrink_0().flex().justify_center().text_color(p.type_red).child(icon(if model.kind == PreviewKind::Email { "at" } else { "phone-outline" }, 40.0)))
                 .child(div().mb_auto().min_h_0().min_w_0().overflow_hidden().text_size(px(21.0)).font_weight(FontWeight::MEDIUM)
@@ -119,6 +118,24 @@ impl OverlayView {
             }).into_any_element()
     }
 }
+fn link_content(link: &LinkPreview, height: Pixels, p: Palette) -> Div {
+    let title_height = px(22.0);
+    if height < title_height { return div(); }
+    let path_line_height = px(17.0);
+    let gap = px(6.0);
+    let path_lines = ((height - title_height - gap) / path_line_height).floor().clamp(0.0, 2.0) as usize;
+    div().size_full().min_w_0().flex().flex_col().gap(gap)
+        .child(div().h(title_height).flex_shrink_0().flex().items_center().gap(px(7.0)).text_color(p.type_orange)
+            .child(icon("link-variant", 16.0).flex_shrink_0())
+            .child(div().flex_1().min_w_0().truncate().text_direction(TextDirection::Ltr)
+                .text_size(px(17.0)).line_height(title_height).font_weight(FontWeight::BOLD).child(SharedString::from(link.host.clone()))))
+        .when(path_lines > 0 && link.detail.as_ref() != "/", |body| body.child(
+            div().w_full().min_w_0().flex_shrink_0().text_size(px(12.0)).line_height(path_line_height).text_color(p.text_secondary)
+                .text_direction(TextDirection::Ltr).overflow_wrap(OverflowWrap::Anywhere).line_clamp(path_lines).text_ellipsis()
+                .child(SharedString::from(link.detail.clone()))
+        ))
+}
+
 fn text_content(base: Div, model: &PreviewModel, text: &PreparedText, p: Palette) -> Div {
     base.when(text.whitespace, |body| body.child(notice("空白文本", p)))
         .child(div().min_h_0().overflow_hidden().when(text.compact, |text| text.mt_auto().mb_auto().text_size(px(22.0)).line_height(relative(1.5)).font_weight(FontWeight::MEDIUM))
@@ -138,7 +155,6 @@ pub(super) struct PreparedText {
 impl PreparedText {
     pub(super) fn new(owner: &Arc<PreviewModel>, cx: &mut App) -> Self {
         let (state, source, literal) = match &owner.body {
-            PreviewBody::Link(link) => (literal_state(shared_excerpt(&link.detail, 12_000), owner, cx), link.detail.as_ref(), false),
             PreviewBody::Contact => (contact_state(owner, cx), owner.text.as_ref(), false),
             _ => (literal_state(display_text(&owner.display_text), owner, cx), owner.display_text.as_ref(), true),
         };
@@ -192,11 +208,6 @@ fn text_state(source: SharedString, owner: &Arc<PreviewModel>, policy: TextSpace
     let blocks = Arc::new(vec![BlockNode::Paragraph(Paragraph::from_runs(vec![inline]))]);
     let owner = owner.clone();
     cx.new(|cx| TextViewState::from_owned_blocks(source, blocks, owner, cx))
-}
-
-pub(super) fn shared_excerpt(source: &Arc<str>, limit: usize) -> SharedString {
-    let clipped = excerpt(source, limit);
-    if clipped.len() == source.len() { SharedString::from(source.clone()) } else { SharedString::new(clipped) }
 }
 
 pub(super) struct FileLabels { pub name: SharedString, pub directory: SharedString, pub extension: SharedString }

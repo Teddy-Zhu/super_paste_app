@@ -1175,22 +1175,6 @@ impl LineLayoutCache {
         current_frame.used_wrapped_lines.clear();
     }
 
-    pub fn layout_wrapped_line<Text>(
-        &self,
-        text: Text,
-        font_size: Pixels,
-        runs: &[FontRun],
-        wrap_width: Option<Pixels>,
-        max_lines: Option<usize>,
-        direction: TextDirection,
-    ) -> Arc<WrappedLineLayout>
-    where
-        Text: AsRef<str>,
-        SharedString: From<Text>,
-    {
-        self.layout_wrapped_line_with_policy(text, font_size, runs, wrap_width, max_lines, direction, None, true)
-    }
-
     pub(crate) fn layout_wrapped_line_with_policy<Text>(
         &self, text: Text, font_size: Pixels, runs: &[FontRun],
         wrap_width: Option<Pixels>, max_lines: Option<usize>, direction: TextDirection,

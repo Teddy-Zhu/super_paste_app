@@ -62,8 +62,11 @@ pub struct KeyUpEvent {
 /// Layout-independent native key identifiers, including Windows' E0 prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeKeyCode {
+    /// XKB keycode used by the Linux X11 and Wayland backends.
     Xkb(u32),
+    /// Windows scan code with the E0 prefix encoded in the high byte when present.
     Windows(u16),
+    /// macOS hardware keycode from AppKit.
     MacOS(u16),
 }
 

@@ -16,12 +16,21 @@ mod search_motion;
 use std::{collections::{HashMap, HashSet}, rc::Rc, sync::Arc, time::Duration};
 use gpui_kit::{prelude::*, *};
 use gpui_kit::base::VirtualListScrollHandle;
-use gpui_kit::component::{WindowExt, input::{InputEvent, InputState}};
+use gpui_kit::component::{WindowExt, input::{InputEvent, InputState, Paste}};
 use super_paste_core::{Error, Result, events::{AppEvent, RecordChange}};
 use super_paste_format::{HistoryCursor, HistoryEntry, OverlayPosition, RecordId, TagId};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use crate::{services::Services, ui::configuration::ConfigurationGlobal};
 pub(crate) use reader::HistoryReader;
+
+pub(crate) fn init(cx: &mut App) {
+    // Input actions run before raw key capture. Keep these shortcuts available
+    // to the history even while the search field has focus.
+    let history_shortcuts = ["ctrl-left", "ctrl-right", "ctrl-up", "ctrl-down", "cmd-left", "cmd-right", "cmd-up", "cmd-down", "enter"];
+    cx.bind_keys(history_shortcuts.map(|key| KeyBinding::new(key, NoAction, Some("SuperPasteHistorySearch > Input"))));
+    let paste = if cx.platform_info().is_mac() { "cmd-v" } else { "ctrl-v" };
+    cx.bind_keys([KeyBinding::new(paste, Paste, Some("SuperPasteOverlay"))]);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase { Hidden, Preparing, Opening, Opened, Closing }
@@ -42,7 +51,7 @@ pub struct OverlayView {
     normalize_after_close: Option<u64>,
     scrolling: scrolling::Scrolling,
     debounce: Option<Task<()>>, frame: Option<Task<()>>, preparation_dirty: bool, feed: Option<Task<()>>, events: Option<Task<()>>,
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
     previews: HashMap<RecordId, previews::CardPreview>, preview_ticket: u64, preview_layout: bool,
     source_icons: HashMap<super_paste_format::SourceId, source_icons::SourceIcon>,
     preview_deadline: Option<Task<()>>, rasters: crate::ui::rasters::WindowRasters,
@@ -106,7 +115,7 @@ impl OverlayView {
             entries: Vec::new(), selected: saved.selected, cursor: None, query_generation: None, loading: false, appending: false, reload_pending: false, error: None,
             pending_selection: None, pending_confirm: None, filter_changed: false,
             initial_limit: saved.loaded.max(24), scroll, sizes: Rc::new(Vec::new()), dimensions: window.viewport_size(), shortcuts_visible: false,
-            restoring: None, hovered_card: None, pressed_card: None, normalize_after_close: None, scrolling: Default::default(), debounce: None, frame: None, preparation_dirty: false, feed: None, events: None, subscriptions,
+            restoring: None, hovered_card: None, pressed_card: None, normalize_after_close: None, scrolling: Default::default(), debounce: None, frame: None, preparation_dirty: false, feed: None, events: None, _subscriptions: subscriptions,
             previews: HashMap::new(), source_icons: HashMap::new(), preview_ticket: 0, preview_layout: false, preview_deadline: None, rasters: Default::default(), tags: tags::Tags::new(saved.tag), ocr: Default::default(), details: None, menu: None, clearing: false, mutating: HashSet::new() };
         view.open(None, window, cx);
         view
@@ -130,6 +139,7 @@ impl OverlayView {
             // transition; it must never hide a subsequently reopened panel.
             self.frame = None;
             self.phase = Phase::Opening;
+            self.reveal_open_selection();
             if let Err(error) = self.activate(window, cx) { self.fail(error, window, cx); }
             self.refresh_ocr(window, cx);
             if self.filter_changed && !self.loading || self.reload_pending { self.refresh(window, cx); }
@@ -219,7 +229,7 @@ impl OverlayView {
         window.activate_window_with_token(self.activation_token.take().as_deref()).map_err(platform_error)?;
         #[cfg(target_os = "macos")]
         cx.activate(true);
-        self.search.update(cx, |state, cx| state.focus(window, cx));
+        self.focus.focus(window, cx);
         Ok(())
     }
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -284,7 +294,7 @@ impl OverlayView {
         self.close_details(window, cx);
         self.menu = None;
         if self.normalize_after_close.take() == Some(self.generation) {
-            self.initial_limit = 24; self.tags.selected = None; self.selected = None;
+            self.initial_limit = 24; self.tags.selected = None;
         } else { self.initial_limit = self.entries.len().max(self.initial_limit); }
         self.entries.clear(); self.sizes = Rc::new(Vec::new());
         self.clear_previews(window);

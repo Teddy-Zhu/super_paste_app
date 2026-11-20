@@ -70,6 +70,7 @@ fn run() -> anyhow::Result<()> {
     application.run(move |cx| {
             gpui_kit::init(cx);
             ui::widgets::init(cx);
+            ui::overlay::init(cx);
             ui::theme::initialize(cx);
             cx.spawn(async move |_| {
                 while let Some(job) = foreground_jobs.recv().await { job(); }

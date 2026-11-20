@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use gpui_kit::{prelude::*, *};
-use gpui_kit::component::{Disableable, select::SelectEvent};
+use gpui_kit::component::select::SelectEvent;
 use super_paste_core::{statistics::{StatisticsKind, StatisticsService}};
 use super_paste_format::{CopyGroup, CopyStats, CopyStatsQuery, CopyTotals, PrimaryType, StatisticsInterval};
 use crate::ui::{forms::{self, Choice, ChoiceState}, palette::Palette, widgets::{DateInput, DateInputChanged, DateInputState, TextButton}};

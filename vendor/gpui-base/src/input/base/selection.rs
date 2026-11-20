@@ -59,6 +59,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     /// Select the word beginning at a UTF-8 source offset.
+    #[cfg(test)]
     pub(super) fn select_word(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.select_word_at_caret(
             TextHit { index: offset, affinity: CaretAffinity::Downstream },

@@ -1,6 +1,6 @@
 use gpui_kit::{prelude::*, *};
 use gpui_kit::base::{NumberInput, StepAction};
-use gpui_kit::component::{Disableable, input::{Input, InputEvent, InputState, MaskPattern}, scroll::ScrollableElement,
+use gpui_kit::component::{input::{Input, InputEvent, InputState, MaskPattern}, scroll::ScrollableElement,
     searchable_list::SearchableListItem, select::{Select, SelectMenuStyle, SelectState}};
 use super::{icon, palette::Palette};
 
@@ -151,7 +151,7 @@ pub struct IntegerChanged(pub i64);
 pub struct IntegerInput {
     state: Entity<InputState>, label: SharedString, value: i64, spec: IntegerSpec,
     focused: bool, invalid: Option<&'static str>, disabled: bool, hovered: bool, palette: Palette,
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 impl EventEmitter<IntegerChanged> for IntegerInput {}
 impl IntegerInput {
@@ -168,7 +168,7 @@ impl IntegerInput {
             }
             cx.notify();
         })];
-        Self { state, label: label.into(), value, spec, focused: false, invalid: None, disabled: false, hovered: false, palette, subscriptions }
+        Self { state, label: label.into(), value, spec, focused: false, invalid: None, disabled: false, hovered: false, palette, _subscriptions: subscriptions }
     }
     pub fn set_value(&mut self, value: i64, disabled: bool, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         if self.value == value && self.disabled == disabled && self.palette == palette { return; }

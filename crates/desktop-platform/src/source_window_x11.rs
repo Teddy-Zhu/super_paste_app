@@ -136,7 +136,6 @@ impl Resolver {
             id: identity_window.resource_id().to_string(),
             name,
             path,
-            native: None,
             process_id,
         })
     }

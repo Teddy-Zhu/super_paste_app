@@ -28,7 +28,7 @@ pub(crate) struct ActiveWindow {
     pub pid: u32,
 }
 
-use crate::geometry::{Area, WorkAreaSnapshot};
+use crate::geometry::WorkAreaSnapshot;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveWindowEvent {
@@ -330,83 +330,6 @@ pub(crate) fn active_window() -> Result<ActiveWindow> {
     }
 "#)?;
     serde_json::from_str(&payload).context("无法解析 KWin 活动窗口响应")
-}
-
-pub(crate) fn work_area(display_id: Option<&str>) -> Result<Area> {
-    ensure_kde6()?;
-    let _guard = QUERY_LOCK
-        .lock()
-        .map_err(|error| anyhow!(error.to_string()))?;
-    let requested_screen = display_id
-        .map(serde_json::to_string)
-        .transpose()
-        .context("无法编码 KWin 输出名称")?;
-    let script = format!(
-        r#"
-    const outputs = workspace.screens;
-    if (!outputs || outputs.length === 0) {{
-        output_error("KWin 没有可用屏幕");
-    }} else {{
-        const requested = {requested};
-        const output = requested === null
-            ? workspace.screenAt(workspace.cursorPos)
-            : outputs.find(item => item.name === requested);
-        if (!output) {{
-            output_error("请求的 KWin 输出不存在");
-        }} else {{
-            const area = workspace.clientArea(
-                KWin.MaximizeArea,
-                output,
-                typeof workspace.currentDesktopForScreen === "function"
-                    ? workspace.currentDesktopForScreen(output) : workspace.currentDesktop
-            );
-            output_result(JSON.stringify({{
-                display_id: output.name,
-                x: area.x,
-                y: area.y,
-                width: area.width,
-                height: area.height
-            }}));
-        }}
-    }}
-"#,
-        requested = requested_screen.as_deref().unwrap_or("null"),
-    );
-    let payload = run_script(&script)?;
-    serde_json::from_str(&payload).context("无法解析 KWin MaximizeArea 响应")
-}
-
-pub(crate) fn work_areas() -> Result<Vec<Area>> {
-    ensure_kde6()?;
-    let _guard = QUERY_LOCK
-        .lock()
-        .map_err(|error| anyhow!(error.to_string()))?;
-    let script = r#"
-    const outputs = workspace.screens;
-    if (!outputs || outputs.length === 0) {
-        output_error("KWin 没有可用屏幕");
-    } else {
-        const areas = [];
-        for (const output of outputs) {
-            const area = workspace.clientArea(
-                KWin.MaximizeArea,
-                output,
-                typeof workspace.currentDesktopForScreen === "function"
-                    ? workspace.currentDesktopForScreen(output) : workspace.currentDesktop
-            );
-            areas.push({
-                display_id: output.name,
-                x: area.x,
-                y: area.y,
-                width: area.width,
-                height: area.height
-            });
-        }
-        output_result(JSON.stringify(areas));
-    }
-"#;
-    let payload = run_script(script)?;
-    serde_json::from_str(&payload).context("无法解析 KWin MaximizeArea 响应")
 }
 
 pub(crate) fn work_area_snapshot() -> Result<WorkAreaSnapshot> {

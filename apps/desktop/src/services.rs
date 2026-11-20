@@ -162,7 +162,6 @@ impl Services {
                     continue;
                 }
                 delay = Duration::from_secs(5);
-                retry = false;
             }
             tokio::select! {
                 _ = self.cancelled.cancelled() => return,

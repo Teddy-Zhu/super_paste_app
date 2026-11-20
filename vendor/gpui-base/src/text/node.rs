@@ -3192,10 +3192,6 @@ impl Paragraph {
             .is_ok_and(|state| state.selection.is_some())
     }
 
-    pub(super) fn clear_selection(&self) {
-        self.clear_selection_with_atoms(false);
-    }
-
     fn clear_selection_with_atoms(&self, exclude_atoms: bool) {
         for c in self.children.iter() {
             if let Ok(mut selected) = c.atomic_selection.lock() {
@@ -6093,7 +6089,7 @@ mod tests {
         assert_eq!(paragraph.selected_text(), "甲²b");
         assert_eq!(paragraph.selected_source(), "$甲^2$$b$");
         assert!(paragraph.has_selection());
-        paragraph.clear_selection();
+        paragraph.clear_selection_with_atoms(false);
         assert_eq!(paragraph.selected_text(), "");
         assert_eq!(paragraph.selected_source(), "");
         assert!(!paragraph.has_selection());

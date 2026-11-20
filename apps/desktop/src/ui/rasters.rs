@@ -50,5 +50,4 @@ impl WindowRasters {
         failure.map_or(Ok(()), Err)
     }
     pub fn clear(&mut self, window: &mut Window) -> Result<()> { self.prune(&HashSet::new(), true, window) }
-    pub fn estimated_atlas_bytes(&self) -> u64 { self.bytes }
 }

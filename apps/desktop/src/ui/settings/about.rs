@@ -3,11 +3,11 @@ use super_paste_format::APPLICATION_NAME;
 use super::PaneContext;
 use crate::ui::{forms, palette::Palette};
 
-pub struct AboutPane { context: PaneContext, subscriptions: Vec<Subscription> }
+pub struct AboutPane { context: PaneContext, _subscriptions: Vec<Subscription> }
 impl AboutPane {
     pub fn new(context: PaneContext, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![cx.observe(&context.configuration, |_, _, cx| cx.notify()), cx.observe_window_appearance(window, |_, _, cx| cx.notify())];
-        Self { context, subscriptions }
+        Self { context, _subscriptions: subscriptions }
     }
 }
 impl Render for AboutPane {
