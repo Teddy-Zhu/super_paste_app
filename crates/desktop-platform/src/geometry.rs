@@ -16,6 +16,8 @@ pub struct Area {
 #[derive(Clone, Debug, Deserialize)]
 pub struct WorkAreaSnapshot {
     pub cursor_area: Area,
+    /// Full logical bounds of the KWin output containing the cursor.
+    pub cursor_output: Option<Area>,
     pub areas: Vec<Area>,
     /// X11 reports physical root coordinates. The GPUI host converts them
     /// using this root's current logical size, rather than assuming 1x DPI.
@@ -46,6 +48,9 @@ pub async fn work_area_snapshot(runtime: &Handle) -> Result<Option<WorkAreaSnaps
         let snapshot = runtime.spawn_blocking(crate::kwin::work_area_snapshot).await?
             .map_err(|error| Error::Platform(error.to_string().into()))?;
         snapshot.cursor_area.validate()?;
+        let output = snapshot.cursor_output.as_ref()
+            .ok_or_else(|| Error::Platform("KWin 未返回光标所在显示器的边界".into()))?;
+        output.validate()?;
         for area in &snapshot.areas { area.validate()?; }
         if !snapshot.areas.iter().any(|area| area.display_id == snapshot.cursor_area.display_id) {
             return Err(Error::Platform("光标所在显示器已不可用".into()));

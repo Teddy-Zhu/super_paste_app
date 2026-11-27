@@ -141,11 +141,9 @@ impl OverlayView {
         self.scrolling.stop();
         self.scroll.set_offset(Point::default());
     }
-    pub(super) fn reveal_open_selection(&mut self) {
-        if let Some(index) = self.entries.iter().position(|entry| Some(entry.id) == self.selected) {
-            self.scrolling.stop();
-            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-        }
+    pub(super) fn select_first_history(&mut self) {
+        self.selected = self.entries.first().map(|entry| entry.id);
+        self.reset_history_scroll();
     }
     pub(super) fn reveal_page(&mut self, index: usize, page_size: usize, cx: &App) {
         self.scrolling.stop();

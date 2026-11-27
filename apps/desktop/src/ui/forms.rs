@@ -80,7 +80,7 @@ fn choice_menu(p: Palette) -> SelectMenuStyle {
 
 pub fn page(id: &'static str, window: &Window) -> gpui_kit::component::scroll::Scrollable<Stateful<Div>> {
     let compact = window.viewport_size().width < px(900.0);
-    div().id(id).size_full().min_h_0().min_w_0().max_w(px(1120.0)).mx_auto()
+    div().id(id).size_full().min_h_0().min_w_0()
         .pt(px(if compact { 20.0 } else { 24.0 })).pl(px(if compact { 18.0 } else { 28.0 }))
         // Match scrollbar-gutter: stable even when this page does not overflow.
         .pr(px(if compact { 26.0 } else { 36.0 })).pb(px(if compact { 28.0 } else { 32.0 }))

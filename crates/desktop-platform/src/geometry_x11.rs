@@ -95,7 +95,7 @@ pub(super) fn snapshot() -> Result<WorkAreaSnapshot> {
     if desktop != final_desktop || geometry.width() != final_geometry.width() || geometry.height() != final_geometry.height() {
         return Err(platform("X11 工作区已变化，请重新打开窗口"));
     }
-    Ok(WorkAreaSnapshot { cursor_area: areas[selected].clone(), areas, x11_root: Some(X11Root { index, width: geometry.width(), height: geometry.height() }) })
+    Ok(WorkAreaSnapshot { cursor_area: areas[selected].clone(), cursor_output: None, areas, x11_root: Some(X11Root { index, width: geometry.width(), height: geometry.height() }) })
 }
 
 struct Properties<'a> { connection: &'a xcb::Connection }

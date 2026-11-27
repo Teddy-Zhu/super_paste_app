@@ -147,8 +147,8 @@ impl OverlayView {
                         self.entries.splice(prefix..self.entries.len() - suffix, page.entries[prefix..page.entries.len() - suffix].iter().cloned());
                         changed = true;
                     }
-                    if self.filter_changed || reordered && follow_head {
-                        self.selected = self.entries.first().map(|entry| entry.id); self.scroll.set_offset(Point::default());
+                    if self.phase == Phase::Preparing || self.filter_changed || reordered && follow_head {
+                        self.select_first_history();
                         notify = true;
                     } else if reordered {
                         if !self.entries.iter().any(|entry| Some(entry.id) == self.selected) { self.selected = self.entries.get(selected_index.min(self.entries.len().saturating_sub(1))).map(|entry| entry.id); }
@@ -166,7 +166,6 @@ impl OverlayView {
                 }
                 notify |= changed;
                 tracing::debug!(changed, rows = self.entries.len(), "应用历史窗口差异");
-                if self.phase == Phase::Preparing { self.reveal_open_selection(); }
                 if self.pending_selection.is_some() { notify = true; }
             }
             Err(error) => {
@@ -324,7 +323,8 @@ impl OverlayView {
                         RecordAction::Qr(_) => this.entries.first().map(|entry| entry.id),
                     };
                     this.reset_history_scroll();
-                    this.close(window, cx); this.normalize_after_close = Some(this.generation);
+                    this.normalize_after_close = Some(action);
+                    this.close(window, cx);
                 }
                 if let Some(message) = &failure { crate::ui::dialogs::message(message.clone(), window, cx); }
                 cx.notify(); failure.is_some()

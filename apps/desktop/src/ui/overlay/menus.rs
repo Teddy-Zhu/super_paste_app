@@ -32,7 +32,7 @@ impl OverlayView {
         let view = PopupMenu::build(window, cx, move |menu, _, _| {
             surface(menu, p, true).action_context(focus.clone()).min_w(px(150.0))
                 .item(PopupMenuItem::new("设置").icon(menu_icon("cog", None))
-                    .on_click(|_, _, cx| cx.dispatch_action(&crate::host::ShowSettings)))
+                    .action(Box::new(crate::host::ShowSettings)))
                 .item(PopupMenuItem::new("清空历史").icon(menu_icon("delete", None)).appearance(toolbar_danger(p))
                     .disabled(clearing).on_click(move |_, window, cx| {
                         let _ = weak.update(cx, |this, cx| this.confirm_clear(window, cx));

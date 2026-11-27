@@ -80,24 +80,27 @@ impl Render for Chart {
 }
 fn point2(x: f32, y: f32) -> Point<Pixels> { point(px(x), px(y)) }
 fn geometry(bounds: Bounds<Pixels>, font: Font, font_generation: usize, points: &[ChartPoint], interval: StatisticsInterval, format: ValueFormat, p: Palette, window: &Window) -> Geometry {
-    let scale = (f32::from(bounds.size.width) / 680.0).min(f32::from(bounds.size.height) / 228.0);
-    let origin = bounds.origin + point2((f32::from(bounds.size.width) - 680.0 * scale) / 2.0, (f32::from(bounds.size.height) - 228.0 * scale) / 2.0);
+    let height_scale = f32::from(bounds.size.height) / 228.0;
+    let scale = (f32::from(bounds.size.width) / 680.0).min(height_scale);
+    let left = bounds.origin.x + px(64.0 * scale);
+    let right = bounds.origin.x + bounds.size.width - px(34.0 * scale);
+    let y_at = |value: f32| bounds.origin.y + px(value * height_scale);
     let mut geometry = Geometry { bounds, font, font_generation, foreground: p.text_secondary, primary: p.primary, border: p.border_light, paths: Vec::new(), labels: Vec::new(), points: Vec::new(), scale, error: None };
     let max = (points.iter().map(|point| point.value).fold(0.0_f64, f64::max) / 4.0).ceil().max(1.0) * 4.0;
     for tick in 0..5 {
         let value = max * tick as f64 / 4.0;
         let y = 186.0 - (value / max * 164.0) as f32;
         let mut path = PathBuilder::stroke(px(scale)).dash_array(&[px(3.0 * scale), px(4.0 * scale)]);
-        path.move_to(origin + point2(64.0 * scale, y * scale)); path.line_to(origin + point2(646.0 * scale, y * scale));
+        path.move_to(point(left, y_at(y))); path.line_to(point(right, y_at(y)));
         add_path(&mut geometry, path, p.border_light);
-        add_label(&mut geometry, format.format(value), origin + point2(56.0 * scale, (y + 4.0) * scale), TextAlign::Right, window);
+        add_label(&mut geometry, format.format(value), point(left - px(8.0 * scale), y_at(y) + px(4.0 * scale)), TextAlign::Right, window);
     }
     let options = StrokeOptions::default().with_line_width(2.0 * scale).with_line_join(lyon::path::LineJoin::Round);
     let mut path = PathBuilder::stroke(px(2.0 * scale)).with_style(PathStyle::Stroke(options));
-    for (index, point) in points.iter().enumerate() {
-        let x = if points.len() <= 1 { 360.0 } else { 64.0 + index as f32 / (points.len() - 1) as f32 * 582.0 };
-        let y = 186.0 - (point.value / max * 164.0) as f32;
-        let at = origin + point2(x * scale, y * scale);
+    for (index, sample) in points.iter().enumerate() {
+        let fraction = if points.len() == 1 { 0.5 } else { index as f32 / (points.len() - 1) as f32 };
+        let y = 186.0 - (sample.value / max * 164.0) as f32;
+        let at = point(left + (right - left) * fraction, y_at(y));
         geometry.points.push(at);
         if index == 0 { path.move_to(at); } else { path.line_to(at); }
     }
@@ -106,12 +109,12 @@ fn geometry(bounds: Bounds<Pixels>, font: Font, font_generation: usize, points: 
     for index in indices {
         let text = date_label(points[index].timestamp, interval);
         let x = geometry.points[index].x;
-        add_label(&mut geometry, text, point(x, origin.y + px(214.0 * scale)), if index == 0 { TextAlign::Left } else if index == points.len() - 1 { TextAlign::Right } else { TextAlign::Center }, window);
+        add_label(&mut geometry, text, point(x, y_at(214.0)), if index == 0 { TextAlign::Left } else if index == points.len() - 1 { TextAlign::Right } else { TextAlign::Center }, window);
     }
     if let Some(error) = &geometry.error {
         tracing::warn!(%error, "准备统计趋势图失败");
         geometry.paths.clear(); geometry.labels.clear(); geometry.points.clear();
-        add_label(&mut geometry, "趋势图无法绘制".to_owned(), origin + point2(340.0 * scale, 114.0 * scale), TextAlign::Center, window);
+        add_label(&mut geometry, "趋势图无法绘制".to_owned(), bounds.center(), TextAlign::Center, window);
     }
     geometry
 }

@@ -38,7 +38,7 @@ impl Render for OverlayView {
             .when(self.scrolling.dragging(), |list| list.cursor(CursorStyle::ClosedHand));
         let empty = self.entries.is_empty(); let filtered = !self.query.is_empty() || self.tags.selected.is_some();
         div().size_full().relative().overflow_hidden().child(div().id("overlay").role(Role::Group).aria_label("剪贴板历史").size_full().relative().left(offset.x).top(offset.y)
-            .opacity(if self.phase == Phase::Preparing { 0.0 } else { (1.0 - motion.value).clamp(0.0, 1.0) }).track_focus(&self.focus).key_context("SuperPasteOverlay")
+            .when(self.phase == Phase::Preparing, |panel| panel.opacity(0.0)).track_focus(&self.focus).key_context("SuperPasteOverlay")
             .capture_key_down(cx.listener(Self::key_down))
             .on_action(cx.listener(|this, _: &Paste, window, cx| {
                 if this.focus.is_focused(window) && matches!(this.phase, Phase::Opening | Phase::Opened) {

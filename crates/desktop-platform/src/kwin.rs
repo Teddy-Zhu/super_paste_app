@@ -83,7 +83,7 @@ pub(crate) fn watch_active_window(
                 worker_source_cancelled,
                 poll,
             ) {
-                tracing::warn!(%error, "KWin active-window listener stopped");
+                tracing::warn!(error = %format_args!("{error:#}"), "KWin active-window listener stopped");
                 worker_cancelled.store(true, Ordering::Release);
                 let _ = worker_ready.send(Err(error.to_string()));
             }
@@ -185,7 +185,6 @@ try {{
         )
         .context("加载 KWin 活动窗口监听脚本失败")?;
     anyhow::ensure!(script_id >= 0, "KWin 拒绝加载活动窗口监听脚本");
-    drop(script_file_path);
     let script_proxy = kwin_connection.with_proxy(
         "org.kde.KWin",
         format!("/Scripting/Script{script_id}"),
@@ -195,6 +194,8 @@ try {{
         stop_active_window_script(&kwin_connection, script_id, &script_name);
         return Err(error).context("启动 KWin 活动窗口监听脚本失败");
     }
+    // loadScript registers the path; run opens the file asynchronously.
+    drop(script_file_path);
 
     let initial_started = Instant::now();
     let initial = loop {
@@ -345,8 +346,8 @@ pub(crate) fn work_area_snapshot() -> Result<WorkAreaSnapshot> {
         const desktopFor = output =>
             typeof workspace.currentDesktopForScreen === "function"
                 ? workspace.currentDesktopForScreen(output) : workspace.currentDesktop;
-        const toArea = output => {
-            const area = workspace.clientArea(KWin.MaximizeArea, output, desktopFor(output));
+        const toArea = (output, option) => {
+            const area = workspace.clientArea(option, output, desktopFor(output));
             return {
                 display_id: output.name,
                 x: area.x,
@@ -360,8 +361,9 @@ pub(crate) fn work_area_snapshot() -> Result<WorkAreaSnapshot> {
             output_error("光标所在的 KWin 输出不存在");
         } else {
             output_result(JSON.stringify({
-                cursor_area: toArea(currentOutput),
-                areas: outputs.map(toArea)
+                cursor_area: toArea(currentOutput, KWin.MaximizeArea),
+                cursor_output: toArea(currentOutput, KWin.ScreenArea),
+                areas: outputs.map(output => toArea(output, KWin.MaximizeArea))
             }));
         }
     }

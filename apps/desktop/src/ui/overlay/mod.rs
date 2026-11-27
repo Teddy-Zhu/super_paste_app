@@ -35,7 +35,7 @@ pub(crate) fn init(cx: &mut App) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase { Hidden, Preparing, Opening, Opened, Closing }
 #[derive(Clone, Default)]
-pub struct SavedState { query: String, search_visible: bool, selected: Option<RecordId>, offset: Point<Pixels>, loaded: usize, tag: Option<TagId> }
+pub struct SavedState { query: String, search_visible: bool, loaded: usize, tag: Option<TagId> }
 
 pub struct OverlayView {
     services: Arc<Services>, pub(crate) reader: Arc<HistoryReader>, position: OverlayPosition, work: crate::ui::geometry::WorkArea,
@@ -48,7 +48,7 @@ pub struct OverlayView {
     initial_limit: usize, scroll: VirtualListScrollHandle, sizes: Rc<Vec<Size<Pixels>>>, dimensions: Size<Pixels>,
     shortcuts_visible: bool, restoring: Option<(u64, CancellationToken)>,
     hovered_card: Option<RecordId>, pressed_card: Option<RecordId>,
-    normalize_after_close: Option<u64>,
+    normalize_after_close: Option<history::RecordAction>,
     scrolling: scrolling::Scrolling,
     debounce: Option<Task<()>>, frame: Option<Task<()>>, preparation_dirty: bool, feed: Option<Task<()>>, events: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -62,8 +62,7 @@ pub struct OverlayView {
 }
 impl OverlayView {
     pub fn new(services: Arc<Services>, reader: Arc<HistoryReader>, position: OverlayPosition, work: crate::ui::geometry::WorkArea, layer_shell: bool,
-        saved: SavedState, token: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        reader.suspend();
+        saved: SavedState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let configuration = cx.global::<ConfigurationGlobal>().0.clone();
         crate::ui::theme::apply(configuration.read(cx).projected.settings.color_mode, window.appearance(), cx);
         let query = saved.query.trim_matches(super_paste_core::preview::text_whitespace).to_owned();
@@ -109,22 +108,25 @@ impl OverlayView {
                 if this.dimensions != dimensions { this.scrolling.stop(); this.dimensions = dimensions; this.update_sizes(); cx.notify(); }
             }),
         ];
-        let scroll = VirtualListScrollHandle::new(); scroll.set_offset(saved.offset);
-        let mut view = Self { services, reader, position, work, phase: Phase::Hidden, generation: 0, activation_token: token, layer_shell, retired: false, source_freeze: None,
+        Self { services, reader, position, work, phase: Phase::Hidden, generation: 0, activation_token: None, layer_shell, retired: false, source_freeze: None,
             focus: cx.focus_handle(), search, search_visible: saved.search_visible, search_motion: Default::default(), search_hovered: false, composing: false, query,
-            entries: Vec::new(), selected: saved.selected, cursor: None, query_generation: None, loading: false, appending: false, reload_pending: false, error: None,
+            entries: Vec::new(), selected: None, cursor: None, query_generation: None, loading: false, appending: false, reload_pending: false, error: None,
             pending_selection: None, pending_confirm: None, filter_changed: false,
-            initial_limit: saved.loaded.max(24), scroll, sizes: Rc::new(Vec::new()), dimensions: window.viewport_size(), shortcuts_visible: false,
+            initial_limit: saved.loaded.max(24), scroll: VirtualListScrollHandle::new(), sizes: Rc::new(Vec::new()), dimensions: window.viewport_size(), shortcuts_visible: false,
             restoring: None, hovered_card: None, pressed_card: None, normalize_after_close: None, scrolling: Default::default(), debounce: None, frame: None, preparation_dirty: false, feed: None, events: None, _subscriptions: subscriptions,
-            previews: HashMap::new(), source_icons: HashMap::new(), preview_ticket: 0, preview_layout: false, preview_deadline: None, rasters: Default::default(), tags: tags::Tags::new(saved.tag), ocr: Default::default(), details: None, menu: None, clearing: false, mutating: HashSet::new() };
-        view.open(None, window, cx);
-        view
+            previews: HashMap::new(), source_icons: HashMap::new(), preview_ticket: 0, preview_layout: false, preview_deadline: None, rasters: Default::default(), tags: tags::Tags::new(saved.tag), ocr: Default::default(), details: None, menu: None, clearing: false, mutating: HashSet::new() }
     }
-    pub fn saved(&self, cx: &App) -> SavedState { SavedState { query: self.search.read(cx).value().to_string(), search_visible: self.search_visible, selected: self.selected, offset: self.scroll.offset(), loaded: self.entries.len().max(self.initial_limit), tag: self.tags.selected } }
+    pub fn saved(&self, cx: &App) -> SavedState { SavedState { query: self.search.read(cx).value().to_string(), search_visible: self.search_visible, loaded: self.entries.len().max(self.initial_limit), tag: self.tags.selected } }
     pub fn is_open(&self) -> bool { matches!(self.phase, Phase::Preparing | Phase::Opening | Phase::Opened) }
     fn can_present_feedback(&self, window: &Window) -> bool { matches!(self.phase, Phase::Opening | Phase::Opened) && window.is_visible() }
     pub fn open(&mut self, token: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self.retired { return; }
+        // Reopening during the exit animation must start a fresh history read
+        // if a restore ended the previous search.
+        if self.phase == Phase::Closing && self.search_visible
+            && matches!(self.normalize_after_close, Some(history::RecordAction::Restore(_))) {
+            self.finish_hide(window, cx);
+        }
         if token.is_some() { self.activation_token = token; }
         if self.is_open() { if self.phase != Phase::Preparing { if let Err(error) = self.activate(window, cx) { self.fail(error, window, cx); } } return; }
         self.generation = self.generation.wrapping_add(1);
@@ -138,8 +140,11 @@ impl OverlayView {
             // Cancel the old terminal-frame waiter before reversing the same
             // transition; it must never hide a subsequently reopened panel.
             self.frame = None;
+            self.normalize_after_close = None;
             self.phase = Phase::Opening;
-            self.reveal_open_selection();
+            // Discard any deferred scroll from the previous opening.
+            self.scroll = VirtualListScrollHandle::new();
+            self.select_first_history();
             if let Err(error) = self.activate(window, cx) { self.fail(error, window, cx); }
             self.refresh_ocr(window, cx);
             if self.filter_changed && !self.loading || self.reload_pending { self.refresh(window, cx); }
@@ -293,9 +298,18 @@ impl OverlayView {
         self.ocr.suspend();
         self.close_details(window, cx);
         self.menu = None;
-        if self.normalize_after_close.take() == Some(self.generation) {
+        if let Some(action) = self.normalize_after_close.take() {
             self.initial_limit = 24; self.tags.selected = None;
+            if matches!(action, history::RecordAction::Restore(_)) {
+                self.search.update(cx, |state, cx| state.set_value("", window, cx));
+                self.search_visible = false;
+                self.query.clear();
+                self.filter_changed = false;
+                self.cursor = None;
+            }
         } else { self.initial_limit = self.entries.len().max(self.initial_limit); }
+        self.selected = None;
+        self.scroll = VirtualListScrollHandle::new();
         self.entries.clear(); self.sizes = Rc::new(Vec::new());
         self.clear_previews(window);
         let mut errors = Vec::new();

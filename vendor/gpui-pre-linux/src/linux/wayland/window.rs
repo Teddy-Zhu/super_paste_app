@@ -185,9 +185,9 @@ impl WaylandSurfaceState {
                 surface.id(),
             );
 
-            let width = f32::from(params.bounds.size.width);
-            let height = f32::from(params.bounds.size.height);
-            layer_surface.set_size(width as u32, height as u32);
+            let (width, height) =
+                WaylandLayerSurfaceState::protocol_size(options.anchor, params.bounds.size);
+            layer_surface.set_size(width, height);
 
             layer_surface.set_anchor(super::layer_shell::wayland_anchor(options.anchor));
             layer_surface.set_keyboard_interactivity(
@@ -215,6 +215,7 @@ impl WaylandSurfaceState {
                 layer_surface,
                 anchor: options.anchor,
                 options: options.clone(),
+                requested_size: params.bounds.size,
             }));
         }
 
@@ -326,13 +327,41 @@ pub struct WaylandLayerSurfaceState {
     layer_surface: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
     anchor: Anchor,
     options: gpui::layer_shell::LayerShellOptions,
+    requested_size: Size<Pixels>,
 }
 
 impl WaylandLayerSurfaceState {
-    fn restore_after_unmap(&self, size: Size<Pixels>) {
+    fn protocol_size(anchor: Anchor, size: Size<Pixels>) -> (u32, u32) {
+        // An opposite pair of anchors stretches only when the client leaves
+        // that dimension up to the compositor.
+        let width = if anchor.contains(Anchor::LEFT | Anchor::RIGHT) {
+            0
+        } else {
+            f32::from(size.width).round().max(1.0) as u32
+        };
+        let height = if anchor.contains(Anchor::TOP | Anchor::BOTTOM) {
+            0
+        } else {
+            f32::from(size.height).round().max(1.0) as u32
+        };
+        (width, height)
+    }
+
+    fn request_size(&mut self, size: Size<Pixels>) {
+        self.requested_size = size;
+        let (width, height) = Self::protocol_size(self.anchor, size);
+        self.layer_surface.set_size(width, height);
+    }
+
+    fn restore_after_unmap(&self) {
         let surface = &self.layer_surface;
         let options = &self.options;
-        surface.set_size(f32::from(size.width).max(1.0) as u32, f32::from(size.height).max(1.0) as u32);
+        // KWin resets the role's layer on unmap as well as its geometry.
+        if surface.version() >= zwlr_layer_surface_v1::REQ_SET_LAYER_SINCE {
+            surface.set_layer(super::layer_shell::wayland_layer(options.layer));
+        }
+        let (width, height) = Self::protocol_size(self.anchor, self.requested_size);
+        surface.set_size(width, height);
         surface.set_anchor(super::layer_shell::wayland_anchor(options.anchor));
         surface.set_keyboard_interactivity(
             super::layer_shell::wayland_keyboard_interactivity(options.keyboard_interactivity),
@@ -466,10 +495,9 @@ impl WaylandSurfaceState {
             WaylandSurfaceState::Xdg(WaylandXdgSurfaceState { xdg_surface, .. }) => {
                 xdg_surface.set_window_geometry(x, y, width, height);
             }
-            WaylandSurfaceState::LayerShell(WaylandLayerSurfaceState { layer_surface, .. }) => {
-                // cannot set window position of a layer surface
-                layer_surface.set_size(width as u32, height as u32);
-            }
+            // Layer-shell configure reports geometry with margins applied.
+            // Feeding it back as a size request makes the compositor apply them again.
+            WaylandSurfaceState::LayerShell(_) => {}
             WaylandSurfaceState::Popup(WaylandPopupSurfaceState { xdg_surface, .. }) => {
                 xdg_surface.set_window_geometry(x, y, width, height);
             }
@@ -1813,6 +1841,16 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn resize(&mut self, size: Size<Pixels>) {
+        {
+            let mut state = self.borrow_mut();
+            if let WaylandSurfaceState::LayerShell(layer) = &mut state.surface_state {
+                layer.request_size(size);
+                if state.shown && self.0.is_configured() {
+                    state.surface.commit();
+                }
+                return;
+            }
+        }
         let state = self.borrow();
         let state_ptr = self.0.clone();
 
@@ -1992,7 +2030,7 @@ impl PlatformWindow for WaylandWindow {
 
         if state.needs_remap {
             match &state.surface_state {
-                WaylandSurfaceState::LayerShell(layer) => layer.restore_after_unmap(state.bounds.size),
+                WaylandSurfaceState::LayerShell(layer) => layer.restore_after_unmap(),
                 WaylandSurfaceState::Xdg(toplevel) => {
                     if let Some(title) = &state.title {
                         toplevel.toplevel.set_title(title.clone());
@@ -2364,6 +2402,12 @@ impl PlatformWindow for WaylandWindow {
         match state.surface_state.decoration().as_ref() {
             Some(decoration) => {
                 decoration.set_mode(decorations.to_xdg());
+                state.decorations = decorations;
+                update_window(state);
+            }
+            None if matches!(state.surface_state, WaylandSurfaceState::LayerShell(_)) => {
+                // Layer surfaces have no xdg decoration object. Honor the
+                // requested frameless layout instead of adding Kit's insets.
                 state.decorations = decorations;
                 update_window(state);
             }

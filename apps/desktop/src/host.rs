@@ -52,7 +52,9 @@ pub fn install(runtime: Handle, boot: watch::Receiver<Option<Result<Arc<Services
     cx.set_global(DesktopGlobal(desktop));
     cx.on_action(|_: &ShowSettings, cx| {
         let desktop = cx.global::<DesktopGlobal>().0.clone();
-        desktop.update(cx, |desktop, cx| desktop.show_settings(cx));
+        // Opening settings updates the overlay window. Wait for the action's
+        // window update to finish before trying to close it.
+        cx.defer(move |cx| desktop.update(cx, |desktop, cx| desktop.show_settings(cx)));
     });
     cx.on_action(|_: &Quit, cx| {
         let desktop = cx.global::<DesktopGlobal>().0.clone();
@@ -102,7 +104,7 @@ impl Desktop {
                     if !desktop.quitting { match launch {
                         LaunchRequest::Default if !silent => desktop.show_settings(cx),
                         LaunchRequest::ToggleOverlay { activation_token } => desktop.show_overlay(activation_token, cx),
-                        _ => {},
+                        _ => desktop.prewarm_overlay(None, cx),
                     } }
                 }
                 Err(error) => desktop.show_error("启动失败", error, cx),
@@ -189,6 +191,7 @@ impl Desktop {
             .map_err(|error| Error::Platform(error.to_string().into()))?;
         if let Some((title, error)) = self.pending_error.take() { self.show_error(title, error, cx); }
         self.prompt_restart(cx);
+        self.prewarm_overlay(Some(work), cx);
         Ok(())
     }
 
@@ -298,29 +301,61 @@ impl Desktop {
             });
         }).detach();
     }
+    fn can_prewarm_overlay(&self) -> bool {
+        self.overlay.is_none() && !self.overlay_query_running && self.is_running()
+    }
+    fn prewarm_overlay(&self, work: Option<ui::geometry::WorkArea>, cx: &mut Context<Self>) {
+        if !self.can_prewarm_overlay() { return; }
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |weak, cx| {
+            if !weak.read_with(cx, |desktop, _| desktop.can_prewarm_overlay()).unwrap_or(false) { return; }
+            let snapshot = match work {
+                Some(_) => Ok(None),
+                None => super_paste_platform::geometry::work_area_snapshot(&runtime).await,
+            };
+            let _ = weak.update(cx, |desktop, cx| {
+                if !desktop.can_prewarm_overlay() { return; }
+                let result = snapshot.and_then(|snapshot| match work {
+                    Some(work) => Ok(work),
+                    None => ui::geometry::work_area(snapshot.as_ref(), cx),
+                }).and_then(|work| desktop.ensure_overlay(work, cx).map(|_| ()));
+                if let Err(error) = result { tracing::warn!(%error, "预创建覆盖层窗口失败"); }
+            });
+        }).detach();
+    }
     fn open_overlay(&mut self, snapshot: Option<WorkAreaSnapshot>, token: Option<String>, cx: &mut Context<Self>) -> Result<()> {
-        let Some(services) = self.services.clone() else { return Err(Error::Cancelled); };
+        // Only the activation snapshot determines placement. The startup
+        // window can be reused if its display, work area and edge still match.
         let work = ui::geometry::work_area(snapshot.as_ref(), cx)?;
+        let overlay = self.ensure_overlay(work, cx)?;
+        let view = overlay.view.clone();
+        overlay.window.update(cx, |_, window, cx| view.update(cx, |view, cx| view.open(token, window, cx)))
+            .map_err(|error| Error::Platform(error.to_string().into()))
+    }
+    fn ensure_overlay(&mut self, work: ui::geometry::WorkArea, cx: &mut Context<Self>) -> Result<&OverlayWindow> {
+        let Some(services) = self.services.clone() else { return Err(Error::Cancelled); };
         let position = services.configuration.snapshot().snapshot.value.settings.overlay_position;
-        if let Some(overlay) = &self.overlay {
-            if overlay.work == work && overlay.position == position {
-                let view = overlay.view.clone();
-                overlay.window.update(cx, |_, window, cx| view.update(cx, |view, cx| view.open(token, window, cx)))
-                    .map_err(|error| Error::Platform(error.to_string().into()))?;
-                return Ok(());
-            }
+        if self.overlay.as_ref().is_none_or(|overlay| overlay.work != work || overlay.position != position) {
+            self.rebuild_overlay(services, work, position, cx)?;
         }
-        let (saved, reader) = if let Some(previous) = self.overlay.take() {
-            let saved = previous.view.read(cx).saved(cx); let reader = previous.view.read(cx).reader.clone(); let view = previous.view;
-            previous.window.update(cx, |_, window, cx| { view.update(cx, |view, cx| view.retire(window, cx)); window.remove_window(); })
-                .map_err(|error| Error::Platform(error.to_string().into()))?;
-            (saved, reader)
-        } else { (ui::overlay::SavedState::default(), Arc::new(ui::overlay::HistoryReader::new(services.storage.clone(), &self.runtime))) };
+        Ok(self.overlay.as_ref().expect("overlay window prepared"))
+    }
+    fn rebuild_overlay(&mut self, services: Arc<Services>, work: ui::geometry::WorkArea, position: super_paste_format::OverlayPosition, cx: &mut Context<Self>) -> Result<()> {
         let wayland = cx.compositor_name() == "Wayland";
         let options = ui::geometry::overlay_options(work, position, wayland)?;
+        let (saved, reader) = if let Some(previous) = self.overlay.take() {
+            let reader = previous.view.read(cx).reader.clone();
+            let view = previous.view;
+            let saved = previous.window.update(cx, |_, window, cx| {
+                let saved = view.update(cx, |view, cx| { view.retire(window, cx); view.saved(cx) });
+                window.remove_window();
+                saved
+            }).map_err(|error| Error::Platform(error.to_string().into()))?;
+            (saved, reader)
+        } else { (ui::overlay::SavedState::default(), Arc::new(ui::overlay::HistoryReader::new(services.storage.clone(), &self.runtime))) };
         let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
             window.set_window_title("Super Paste");
-            let view = cx.new(|cx| ui::overlay::OverlayView::new(services, reader, position, work, wayland, saved, token, window, cx));
+            let view = cx.new(|cx| ui::overlay::OverlayView::new(services, reader, position, work, wayland, saved, window, cx));
             let weak = view.downgrade();
             window.on_window_should_close(cx, move |window, cx| { let _ = weak.update(cx, |view, cx| view.close(window, cx)); false });
             view

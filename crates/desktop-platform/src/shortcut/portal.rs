@@ -4,6 +4,8 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use super::{PortalCommand, ShortcutSnapshot, ShortcutState, set_portal_state};
 
+const OVERLAY_SHORTCUT_ID: &str = "toggle-overlay";
+
 pub(super) async fn worker(
     mut commands: watch::Receiver<Option<PortalCommand>>,
     stop: CancellationToken,
@@ -192,7 +194,7 @@ pub(super) async fn worker(
                 continue;
             }
 
-            let shortcut = NewShortcut::new("toggle-overlay", "Toggle overlay")
+            let shortcut = NewShortcut::new(OVERLAY_SHORTCUT_ID, "Toggle overlay")
                 .preferred_trigger(trigger.as_str());
             let bind_outcome = {
                 let Some(portal_proxy) = portal.as_ref() else {
@@ -222,7 +224,8 @@ pub(super) async fn worker(
                         binding
                             .shortcuts()
                             .iter()
-                            .any(|shortcut| shortcut.id() == "toggle-overlay"),
+                            .any(|shortcut| shortcut.id() == OVERLAY_SHORTCUT_ID
+                                && !shortcut.trigger_description().trim().is_empty()),
                     )
                 };
                 tokio::select! {
@@ -274,9 +277,10 @@ pub(super) async fn worker(
                         portal = None;
                         activated = None;
                     }
+                    let message = "桌面未分配全局快捷键。请在系统快捷键设置中为 Super Paste 分配按键，然后重试。";
                     let error = close_error
-                        .map(|error| format!("快捷键 portal 未授予授权；关闭会话失败: {error}"))
-                        .unwrap_or_else(|| "快捷键 portal 未授予授权".to_string());
+                        .map(|error| format!("{message} 关闭会话失败：{error}"))
+                        .unwrap_or_else(|| message.to_string());
                     set_portal_state(&state, &command, ShortcutState::Failed, Some(error));
                 }
                 BindOutcome::Finished(Err(error)) => {
@@ -313,7 +317,7 @@ pub(super) async fn worker(
             }
             event = next_activated => {
                 match event {
-                    Some(event) if event.shortcut_id() == "toggle-overlay" => {
+                    Some(event) if session.is_some() && event.shortcut_id() == OVERLAY_SHORTCUT_ID => {
                         let activation_token = event.options().get("activation_token")
                             .and_then(|value| String::try_from(value.clone()).ok());
                         activate_with_token(&activate, activation_token);
@@ -408,36 +412,81 @@ fn activate_with_token(
 
 #[cfg(target_os = "linux")]
 fn portal_trigger(accelerator: &str) -> Result<String, String> {
-    let hotkey = global_hotkey::hotkey::HotKey::from_str(accelerator)
+    use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+
+    let hotkey = HotKey::from_str(accelerator)
         .map_err(|error| format!("快捷键格式无效: {error}"))?;
-    let key = hotkey.key;
     let mut parts = Vec::new();
-    if hotkey
-        .mods
-        .contains(global_hotkey::hotkey::Modifiers::CONTROL)
-    {
-        parts.push("<Control>");
+    for (modifier, name) in [
+        (Modifiers::CONTROL, "CTRL"), (Modifiers::ALT, "ALT"),
+        (Modifiers::SHIFT, "SHIFT"), (Modifiers::SUPER, "LOGO"),
+    ] {
+        if hotkey.mods.contains(modifier) {
+            parts.push(name);
+        }
     }
-    if hotkey.mods.contains(global_hotkey::hotkey::Modifiers::ALT) {
-        parts.push("<Alt>");
+
+    // The portal uses XKB keysym names, while HotKey uses physical key names.
+    let code = hotkey.key.to_string();
+    let letter;
+    let key = match hotkey.key {
+        Code::Backquote => "grave",
+        Code::Backslash => "backslash",
+        Code::BracketLeft => "bracketleft",
+        Code::BracketRight => "bracketright",
+        Code::Comma => "comma",
+        Code::Equal => "equal",
+        Code::Minus => "minus",
+        Code::Period => "period",
+        Code::Quote => "apostrophe",
+        Code::Semicolon => "semicolon",
+        Code::Slash => "slash",
+        Code::Backspace => "BackSpace",
+        Code::CapsLock => "Caps_Lock",
+        Code::Enter => "Return",
+        Code::Space => "space",
+        Code::PageDown => "Page_Down",
+        Code::PageUp => "Page_Up",
+        Code::PrintScreen => "Print",
+        Code::ScrollLock => "Scroll_Lock",
+        Code::NumLock => "Num_Lock",
+        Code::Numpad0 => "KP_0",
+        Code::Numpad1 => "KP_1",
+        Code::Numpad2 => "KP_2",
+        Code::Numpad3 => "KP_3",
+        Code::Numpad4 => "KP_4",
+        Code::Numpad5 => "KP_5",
+        Code::Numpad6 => "KP_6",
+        Code::Numpad7 => "KP_7",
+        Code::Numpad8 => "KP_8",
+        Code::Numpad9 => "KP_9",
+        Code::NumpadAdd => "KP_Add",
+        Code::NumpadDecimal => "KP_Decimal",
+        Code::NumpadDivide => "KP_Divide",
+        Code::NumpadEnter => "KP_Enter",
+        Code::NumpadEqual => "KP_Equal",
+        Code::NumpadMultiply => "KP_Multiply",
+        Code::NumpadSubtract => "KP_Subtract",
+        Code::AudioVolumeDown => "XF86AudioLowerVolume",
+        Code::AudioVolumeUp => "XF86AudioRaiseVolume",
+        Code::AudioVolumeMute => "XF86AudioMute",
+        Code::MediaPlay | Code::MediaPlayPause => "XF86AudioPlay",
+        Code::MediaPause => "XF86AudioPause",
+        Code::MediaStop => "XF86AudioStop",
+        Code::MediaTrackNext => "XF86AudioNext",
+        Code::MediaTrackPrevious => "XF86AudioPrev",
+        _ => {
+            if let Some(key) = code.strip_prefix("Key") {
+                letter = key.to_ascii_lowercase();
+                &letter
+            } else {
+                code.strip_prefix("Digit").or_else(|| code.strip_prefix("Arrow")).unwrap_or(&code)
+            }
+        }
+    };
+    if key.starts_with("KP_") {
+        parts.push("NUM");
     }
-    if hotkey
-        .mods
-        .contains(global_hotkey::hotkey::Modifiers::SHIFT)
-    {
-        parts.push("<Shift>");
-    }
-    if hotkey
-        .mods
-        .contains(global_hotkey::hotkey::Modifiers::SUPER)
-    {
-        parts.push("<Super>");
-    }
-    let key_name = format!("{key:?}");
-    let key_name = key_name
-        .strip_prefix("Key")
-        .or_else(|| key_name.strip_prefix("Digit"))
-        .unwrap_or(&key_name);
-    parts.push(key_name);
-    Ok(parts.join(""))
+    parts.push(key);
+    Ok(parts.join("+"))
 }

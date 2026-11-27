@@ -33,11 +33,16 @@ pub fn work_area(snapshot: Option<&WorkAreaSnapshot>, cx: &App) -> Result<WorkAr
             validate(bounds)?;
             return Ok(WorkArea { bounds, display_bounds: screen, display_id: display.id() });
         }
-        let bounds = Bounds::new(point(px(area.x as f32), px(area.y as f32)), size(px(area.width as f32), px(area.height as f32)));
-        let center = bounds.center();
-        let display = cx.displays().into_iter().find(|display| display.bounds().contains(&center))
+        let output = snapshot.cursor_output.as_ref()
+            .ok_or_else(|| Error::Platform("KWin 未返回光标所在显示器的边界".into()))?;
+        let output_id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, output.display_id.as_bytes());
+        // GPUI derives the Wayland display UUID from its wl_output name. The
+        // integer wl_output scale does not describe KWin's logical coordinates.
+        let display = cx.displays().into_iter().find(|display| display.uuid().ok() == Some(output_id))
             .ok_or_else(|| Error::Platform("无法匹配光标所在的显示器".into()))?;
-        return Ok(WorkArea { bounds, display_bounds: display.bounds(), display_id: display.id() });
+        let bounds = Bounds::new(point(px(area.x as f32), px(area.y as f32)), size(px(area.width as f32), px(area.height as f32)));
+        let display_bounds = Bounds::new(point(px(output.x as f32), px(output.y as f32)), size(px(output.width as f32), px(output.height as f32)));
+        return Ok(WorkArea { bounds, display_bounds, display_id: display.id() });
     }
     let display = cx.display_under_cursor().map_err(|error| Error::Platform(format!("读取光标所在显示器失败：{error}").into()))?
         .or_else(|| cx.primary_display()).ok_or_else(|| Error::Platform("没有可用的显示器".into()))?;
@@ -110,29 +115,40 @@ pub fn overlay_bounds(work: WorkArea, position: OverlayPosition) -> Result<Bound
 }
 
 pub fn overlay_options(work: WorkArea, position: OverlayPosition, wayland: bool) -> Result<WindowOptions> {
-    let bounds = overlay_bounds(work, position)?;
+    let mut bounds = overlay_bounds(work, position)?;
     let mut kind = gpui_kit::WindowKind::PopUp;
     #[cfg(target_os = "linux")]
     if wayland {
         use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
         let display = work.display_bounds;
+        match position {
+            OverlayPosition::Top | OverlayPosition::Bottom => {
+                bounds.origin.x = display.origin.x;
+                bounds.size.width = display.size.width;
+            }
+            OverlayPosition::Left | OverlayPosition::Right => {
+                bounds.origin.y = display.origin.y;
+                bounds.size.height = display.size.height;
+            }
+        }
         let left = bounds.origin.x - display.origin.x;
         let top = bounds.origin.y - display.origin.y;
         let right = display.origin.x + display.size.width - bounds.origin.x - bounds.size.width;
         let bottom = display.origin.y + display.size.height - bounds.origin.y - bounds.size.height;
+        let zero = px(0.0);
         let (anchor, margin) = match position {
-            OverlayPosition::Top => (Anchor::TOP | Anchor::LEFT | Anchor::RIGHT, (top, px(0.0), px(0.0), left)),
-            OverlayPosition::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, (px(0.0), px(0.0), bottom, left)),
-            OverlayPosition::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, (top, px(0.0), px(0.0), left)),
-            OverlayPosition::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, (top, right, px(0.0), px(0.0))),
+            OverlayPosition::Top => (Anchor::TOP | Anchor::LEFT | Anchor::RIGHT, (top, zero, zero, zero)),
+            OverlayPosition::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, (zero, zero, bottom, zero)),
+            OverlayPosition::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, (zero, zero, zero, left)),
+            OverlayPosition::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, (zero, right, zero, zero)),
         };
         // A work area already excludes panels. -1 prevents the compositor from
         // subtracting its exclusive zones a second time.
-        let margin = match position {
-            OverlayPosition::Top | OverlayPosition::Bottom => (margin.0, right, margin.2, margin.3),
-            OverlayPosition::Left | OverlayPosition::Right => (margin.0, margin.1, bottom, margin.3),
-        };
-        kind = gpui_kit::WindowKind::LayerShell(LayerShellOptions { namespace: APPLICATION_ID.into(), layer: Layer::Overlay,
+        // KWin recognizes this role and excludes it from normal-window
+        // effects, so the native compositor leaves the panel's slide alone.
+        let namespace = if std::env::var("KDE_SESSION_VERSION").as_deref() == Ok("6") { "utility" }
+            else { APPLICATION_ID };
+        kind = gpui_kit::WindowKind::LayerShell(LayerShellOptions { namespace: namespace.into(), layer: Layer::Overlay,
             anchor, margin: Some(margin), exclusive_zone: Some(px(-1.0)), keyboard_interactivity: KeyboardInteractivity::None, ..Default::default() });
     }
     #[cfg(not(target_os = "linux"))]

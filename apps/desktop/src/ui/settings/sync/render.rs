@@ -77,10 +77,8 @@ impl SyncPane {
         cards.push(card("同步间隔", INTERVALS.iter().find(|(_, interval)| *interval == configuration.interval).map(|(label, _)| *label).unwrap_or("未设置"), p.text_primary, p));
         cards.push(card("同步方向", DIRECTIONS.iter().find(|(direction, _, _)| *direction == configuration.direction).map(|(_, label, _)| *label).unwrap_or("未设置"), p.text_primary, p));
         cards.push(card("最后同步", if self.status.last_sync_time > 0 { forms::local_timestamp(self.status.last_sync_time) } else { "暂无记录".into() }, p.text_primary, p));
-        let compact = window.viewport_size().width < px(900.0);
-        let width = (f32::from(window.viewport_size().width) - if compact { 158.0 } else { 184.0 }).min(1120.0) - if compact { 44.0 } else { 64.0 };
-        let columns = ((width + 8.0) / 208.0).floor().max(1.0) as usize;
-        section("同步状态", "查看当前同步状态和历史记录", p).child(div().grid().grid_cols(columns as u16).gap(px(8.0)).mt(px(16.0)).children(cards))
+        section("同步状态", "查看当前同步状态和历史记录", p)
+            .child(div().w_full().min_w_0().grid().grid_cols_auto_fit(px(200.0)).gap(px(8.0)).mt(px(16.0)).children(cards))
     }
 }
 impl Render for SyncPane {
