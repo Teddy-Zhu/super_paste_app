@@ -76,6 +76,8 @@ cargo install cargo-packager --version 0.11.8 --locked
 node scripts/build.mjs
 ```
 
+Windows 归档直接使用系统 .NET ZIP API，可运行 `node --test scripts/windows-archive.test.mjs` 验证压缩与解压。GitHub Actions 会在安装 Rust 打包工具前准备并校验 ONNX Runtime，成功后立即保存运行库缓存。
+
 产物位于 `dist/<target>/<version>/`。可通过 `node scripts/build.mjs --help` 查看打包选项。Linux 的 DEB 和便携包需要 binutils 与 XZ，Arch 包需要 `makepkg` 和 `fakeroot`。
 
 ## 参与贡献

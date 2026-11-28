@@ -87,6 +87,24 @@ jobs:
             libxcb-xfixes0-dev libxcb-cursor-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev \
             libvulkan-dev patchelf libarchive-tools binutils unzip xz-utils zstd
+      - name: Verify Windows ZIP creation and extraction
+        if: runner.os == 'Windows'
+        run: node --test scripts/windows-archive.test.mjs
+      - uses: actions/cache/restore@v5
+        id: ort-cache
+        with:
+          path: resources/ort/${{ matrix.target }}
+          key: ort-${{ matrix.target }}-${{ hashFiles('resources/ort-runtime.json', 'scripts/prepare-ort.mjs', 'scripts/ort-manifest.mjs', 'scripts/windows-archive.mjs') }}
+      - name: Prepare and verify ONNX Runtime
+        env:
+          ORT_TARGET: ${{ matrix.target }}
+        run: node scripts/prepare-ort.mjs --target "$ORT_TARGET"
+        shell: bash
+      - uses: actions/cache/save@v5
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        with:
+          path: resources/ort/${{ matrix.target }}
+          key: ${{ steps.ort-cache.outputs.cache-primary-key }}
       - name: Configure MSVC and Windows SDK tools
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -131,10 +149,6 @@ jobs:
         env:
           PACKAGER_VERSION: ${{ needs.prepare.outputs.packager }}
         run: cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
-      - uses: actions/cache@v5
-        with:
-          path: resources/ort/${{ matrix.target }}
-          key: ort-${{ matrix.target }}-${{ hashFiles('resources/ort-runtime.json', 'scripts/prepare-ort.mjs', 'scripts/ort-manifest.mjs') }}
       - name: Build native installers and portable bundles
         env:
           GITHUB_TOKEN: ${{ github.token }}

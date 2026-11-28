@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createWindowsZip } from './windows-archive.mjs'
 import { stageDependencyNotices } from './package-notices.mjs'
 import { readRuntimeManifest } from './ort-manifest.mjs'
 import { sha256File as sha256 } from './file-hash.mjs'
@@ -67,10 +68,9 @@ function portable(stage, payload, outDir, target, version) {
   copyFileSync(payload, path.join(directory, path.basename(payload)))
   cpSync(path.join(stage, 'resources'), path.join(directory, 'resources'), { recursive: true })
   if (process.platform === 'win32') {
-    run('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-      'Compress-Archive -LiteralPath $env:SUPER_PASTE_ZIP_SOURCE -DestinationPath $env:SUPER_PASTE_ZIP_DESTINATION -Force -ErrorAction Stop'], {
-      env: { SUPER_PASTE_ZIP_SOURCE: directory, SUPER_PASTE_ZIP_DESTINATION: path.join(outDir, `${name}.zip`) }
-    })
+    const archive = path.join(stage, `${name}.zip`)
+    createWindowsZip(directory, archive, run)
+    renameSync(archive, path.join(outDir, `${name}.zip`))
   } else {
     const archive = `${name}.tar.xz`
     run('tar', ['-cJf', path.join(stage, archive), '-C', stage, name], { env: { XZ_OPT: '-6 -T2' } })

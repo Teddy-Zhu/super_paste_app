@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
+import { extractWindowsZip } from './windows-archive.mjs'
 import { ORT_MANAGED_BY, readRuntimeManifest } from './ort-manifest.mjs'
 import { sha256File as sha256 } from './file-hash.mjs'
 
@@ -211,24 +212,7 @@ async function downloadAsset(url, destination, headers) {
 function extractArchive(archive, destination) {
   mkdirSync(destination, { recursive: true })
   if (process.platform === 'win32') {
-    // Native -Command arguments are parsed as code, so pass paths through the process environment.
-    run(
-      'powershell.exe',
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Expand-Archive -LiteralPath $env:SUPER_PASTE_ARCHIVE_SOURCE -DestinationPath $env:SUPER_PASTE_ARCHIVE_DESTINATION -Force -ErrorAction Stop'
-      ],
-      {
-        env: {
-          ...process.env,
-          SUPER_PASTE_ARCHIVE_SOURCE: archive,
-          SUPER_PASTE_ARCHIVE_DESTINATION: destination
-        }
-      }
-    )
+    extractWindowsZip(archive, destination, run)
   } else {
     run('unzip', ['-q', archive, '-d', destination])
   }
