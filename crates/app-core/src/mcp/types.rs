@@ -15,7 +15,9 @@ pub(super) struct RuntimeSettings {
 }
 impl Deref for RuntimeSettings { type Target = McpSettings; fn deref(&self) -> &Self::Target { &self.value } }
 impl RuntimeSettings {
-    pub fn same_identity(&self, other: &Self) -> bool { self.value == other.value && self.reference == other.reference }
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self.enabled == other.enabled && self.port == other.port && self.auth_enabled == other.auth_enabled && self.reference == other.reference
+    }
 }
 pub(super) struct McpClipboardData {
     pub content: TextContent, pub ocr: Option<Arc<str>>,

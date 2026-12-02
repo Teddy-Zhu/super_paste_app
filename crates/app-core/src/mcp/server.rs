@@ -24,7 +24,7 @@ use rmcp::{
     service::{Peer, RequestContext},
 };
 use serde_json::{Map, Value, json};
-use tokio::{sync::watch, time::timeout};
+use tokio::{sync::{OwnedSemaphorePermit, Semaphore, watch}, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::mcp::{
@@ -46,7 +46,6 @@ pub(crate) struct McpServerContext {
     pub backend: Arc<super::backend::Backend>,
     pub version: String,
     pub changes: Arc<ChangeBroker>,
-    pub recognizing: AtomicBool,
     session_closer: Mutex<Option<SessionCloser>>,
 }
 
@@ -56,7 +55,6 @@ impl McpServerContext {
             backend,
             version,
             changes: ChangeBroker::new(),
-            recognizing: AtomicBool::new(false),
             session_closer: Mutex::new(None),
         })
     }
@@ -111,16 +109,32 @@ impl McpServerContext {
         McpHandler {
             shared: self.clone(),
             subscriptions: SessionSubscriptions::new(&self.changes),
+            request_limit: None,
         }
+    }
+
+    pub fn new_stdio_session(self: &Arc<Self>, cancellation: CancellationToken, requests: Arc<Semaphore>) -> McpHandler {
+        let mut handler = self.new_session();
+        handler.subscriptions.bind_transport(cancellation);
+        handler.request_limit = Some(requests);
+        handler
     }
 }
 
 pub(super) struct McpHandler {
     shared: Arc<McpServerContext>,
     subscriptions: Arc<SessionSubscriptions>,
+    request_limit: Option<Arc<Semaphore>>,
 }
 
 impl McpHandler {
+    fn request_permit(&self) -> Result<Option<OwnedSemaphorePermit>, ErrorData> {
+        self.request_limit.as_ref().map(|limit| {
+            limit.clone().try_acquire_owned()
+                .map_err(|_| ErrorData::internal_error("MCP 并发请求过多，请稍后重试", None))
+        }).transpose()
+    }
+
     fn bind_transport(&self, context: &RequestContext<RoleServer>) {
         if let Some(parts) = context.extensions.get::<axum::http::request::Parts>() {
             if let Some(cancel) = parts.extensions.get::<super::types::SessionCancellation>() {
@@ -334,8 +348,9 @@ impl McpHandler {
         if image_base64.is_some_and(str::is_empty) { return Err("图片 Base64 无效".into()); }
         if item_id.as_deref().is_some_and(str::is_empty) { return Err("剪贴板历史记录不存在".into()); }
         if image_base64.is_some() && item_id.is_some() { return Err("imageBase64 和 itemId 不可同时提供".into()); }
-        if self.shared.recognizing.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() { return Err("MCP OCR 正在识别，请稍后重试".into()); }
-        let _recognition = RecognitionGuard(&self.shared.recognizing);
+        let recognizing = &self.shared.backend.recognizing;
+        if recognizing.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() { return Err("MCP OCR 正在识别，请稍后重试".into()); }
+        let _recognition = RecognitionGuard(recognizing);
         let cancellation = self.request_cancellation(request);
         if cancellation.token.is_cancelled() { return Err("请求已取消".into()); }
         self.require_clipboard().await?;
@@ -401,6 +416,7 @@ impl ServerHandler for McpHandler {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         self.bind_transport(&context);
+        let _permit = self.request_permit()?;
         let arguments = request.arguments.unwrap_or_default();
         let result = match request.name.as_ref() {
             "get_clipboard" => {
@@ -516,6 +532,7 @@ impl ServerHandler for McpHandler {
         context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         self.bind_transport(&context);
+        let _permit = self.request_permit()?;
         if request.uri != MCP_CLIPBOARD_RESOURCE_URI {
             return Err(ErrorData::invalid_params("资源不存在", None));
         }
@@ -577,7 +594,10 @@ async fn notify_subscribers(shared: &McpServerContext, event: &McpChange) {
                 Ok(Ok(())) => return, Ok(Err(error)) => error.to_string(), Err(_) => "剪贴板订阅通知发送超时".to_owned(),
             };
             session.end(); session.cancellation().cancel(); shared.changes.remove_session(&session_id);
-            let close_result = match session.transport_session_id() { Some(id) => shared.close_session(id).await, None => Err("无法定位 MCP 会话 ID".to_owned()) };
+            let close_result = match session.transport_session_id() {
+                Some(id) => shared.close_session(id).await,
+                None => Ok(()), // The stdio session closes when its token is cancelled.
+            };
             tracing::warn!(subscription_id = %session_id, %error, close_error = ?close_result.err(), "MCP 剪贴板通知失败，已关闭会话");
         }
     });

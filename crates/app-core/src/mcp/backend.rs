@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, atomic::AtomicBool};
 use super_paste_format::{RecordId, TextContent};
 use tokio_util::sync::CancellationToken;
 use crate::{clipboard::{ClipboardService, ClipboardSnapshot}, images::{ImageService, ImageSource}, ocr::{OcrService, OcrRecognition}, storage::Storage};
@@ -7,6 +7,7 @@ use super::types::{McpClipboardData, McpHistoryEntry, McpHistorySearch};
 pub(super) struct Backend {
     pub clipboard: Arc<ClipboardService>, pub storage: Arc<Storage>, pub images: Arc<ImageService>, pub ocr: Arc<OcrService>,
     pub shutdown: CancellationToken,
+    pub recognizing: AtomicBool,
 }
 impl Backend {
     pub async fn clipboard_is_running(&self) -> Result<bool, String> { Ok(!self.shutdown.is_cancelled()) }

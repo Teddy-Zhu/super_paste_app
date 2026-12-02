@@ -1,9 +1,13 @@
 use super_paste_core::{Error, Result};
 use super_paste_format::{McpSettings, mcp_endpoint};
+use super_paste_platform::instance::MCP_STDIO_ARGUMENT;
 use super::copy;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Client { Cursor, Claude, Codex, VsCode }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Transport { Http, Stdio }
+
 impl Client {
     pub const ALL: [Self; 4] = [Self::Cursor, Self::Claude, Self::Codex, Self::VsCode];
     pub fn index(self) -> usize { Self::ALL.iter().position(|client| *client == self).expect("known MCP client") }
@@ -25,6 +29,18 @@ pub fn configuration(client: Client, settings: &McpSettings, key: Option<&str>) 
     if settings.auth_enabled { server.insert("headers".into(), serde_json::json!({ "Authorization": format!("Bearer {}", key.unwrap_or(copy::KEY_PLACEHOLDER)) })); }
     let group = if client == Client::VsCode { "servers" } else { "mcpServers" };
     serde_json::to_string_pretty(&serde_json::json!({ (group): { "super-paste": server } })).map_err(|error| Error::Task(error.to_string().into()))
+}
+pub fn stdio_configuration(client: Client) -> Result<String> {
+    let executable = super_paste_platform::restart::launch_path()?;
+    let command = executable.to_str().ok_or_else(|| Error::Invalid("程序路径包含无法写入配置的字符".into()))?;
+    if client == Client::Codex {
+        let command = serde_json::to_string(command)?.replace('\u{7f}', "\\u007f");
+        return Ok(format!("[mcp_servers.super-paste]\ncommand = {command}\nargs = [{MCP_STDIO_ARGUMENT:?}]\ntool_timeout_sec = 180"));
+    }
+    let mut server = serde_json::json!({ "command": command, "args": [MCP_STDIO_ARGUMENT] });
+    if client != Client::Cursor { server["type"] = "stdio".into(); }
+    let group = if client == Client::VsCode { "servers" } else { "mcpServers" };
+    serde_json::to_string_pretty(&serde_json::json!({ (group): { "super-paste": server } })).map_err(Error::from)
 }
 pub fn push_example() -> String {
     serde_json::to_string_pretty(&serde_json::json!({"jsonrpc":"2.0", "method":"notifications/resources/updated", "params": {

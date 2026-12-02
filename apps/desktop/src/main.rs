@@ -13,7 +13,7 @@ use gpui_kit::*;
 use services::Services;
 use super_paste_core::Error;
 use super_paste_platform::main_thread::MainThread;
-use super_paste_platform::{instance::{Activation, SingleInstance, InstanceRole, LaunchRequest}, paths::AppPaths};
+use super_paste_platform::{instance::{Activation, SingleInstance, InstanceRole, LaunchRequest, MCP_STDIO_ARGUMENT, run_mcp_stdio}, paths::AppPaths};
 use tokio::sync::{oneshot, watch};
 use tracing_subscriber::prelude::*;
 
@@ -26,6 +26,14 @@ fn main() {
 }
 
 fn run() -> anyhow::Result<()> {
+    if std::env::args_os().nth(1).is_some_and(|argument| argument == MCP_STDIO_ARGUMENT) {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let result = runtime.block_on(run_mcp_stdio(&AppPaths::discover()?));
+        // Tokio stdin performs blocking reads. A closed desktop connection can
+        // end the subprocess while the MCP client still holds stdin open.
+        runtime.shutdown_background();
+        return Ok(result?);
+    }
     if !super_paste_platform::restart::accept_handoff()? { return Ok(()); }
     let restart = super_paste_platform::restart::Restart::new();
     let log = diagnostics::EventLog::new();
@@ -38,7 +46,8 @@ fn run() -> anyhow::Result<()> {
     let handle = runtime.handle().clone();
     let paths = AppPaths::discover()?;
     let launch = LaunchRequest::from_environment()?;
-    let InstanceRole::Primary { mut instance, activations, sender } = runtime.block_on(SingleInstance::acquire(&paths, launch.clone(), &handle))? else { return Ok(()); };
+    let (mcp, mcp_ready) = watch::channel(None);
+    let InstanceRole::Primary { mut instance, activations, sender } = runtime.block_on(SingleInstance::acquire(&paths, launch.clone(), &handle, mcp_ready))? else { return Ok(()); };
     let reopen_sender = sender.clone();
     let desktop_restart = restart.clone();
     let (main_thread, main_jobs) = MainThread::channel();
@@ -50,6 +59,7 @@ fn run() -> anyhow::Result<()> {
     let startup = runtime.spawn(async move {
         ready_rx.await.map_err(|_| Error::Task("桌面初始化已取消".into()))?;
         let result = Services::start(boot_runtime, main_thread, paths, sender, log).await;
+        if let Ok(services) = &result { mcp.send_replace(Some(services.mcp.clone())); }
         boot.send_replace(Some(result.clone()));
         result
     });

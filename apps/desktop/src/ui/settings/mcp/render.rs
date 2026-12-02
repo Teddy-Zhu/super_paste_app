@@ -3,7 +3,7 @@ use gpui_kit::{prelude::*, *};
 use gpui_kit::base::Button;
 use gpui_kit::component::input::{Input, Textarea, TextareaState};
 use super_paste_format::{ConfigChange, CredentialId};
-use super::{McpPane, SecretAction, copy, guide::Client};
+use super::{McpPane, SecretAction, copy, guide::{Client, Transport}};
 use crate::ui::{forms, icon, palette::Palette, widgets::{self, TextButton, Toggle}};
 
 impl Render for McpPane {
@@ -13,7 +13,7 @@ impl Render for McpPane {
         self.port.update(cx, |state, cx| state.set_value(self.draft.value.mcp.port as i64, busy, p, window, cx));
         let placeholder = if self.draft.has_saved_secret(CredentialId::McpApiKey) && self.draft.secret_is_keep(CredentialId::McpApiKey) { "已保存，留空保留" } else { "输入 API Key" };
         if self.key.read(cx).placeholder_text() != placeholder { self.key.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx)); }
-        let weak = cx.entity().downgrade(); let refresh = weak.clone(); let enabled = weak.clone(); let auth = weak.clone(); let save = weak.clone(); let copy_endpoint = weak.clone();
+        let weak = cx.entity().downgrade(); let refresh = weak.clone(); let enabled = weak.clone(); let stdio = weak.clone(); let auth = weak.clone(); let save = weak.clone(); let copy_endpoint = weak.clone();
         let header = div().flex().items_start().justify_between().gap(px(12.0)).mb(px(20.0))
             .child(forms::heading(copy::TITLE, copy::SUBTITLE, p).mb_0())
             .child(div().flex().items_center().gap(px(8.0)).pt(px(3.0))
@@ -29,6 +29,9 @@ impl Render for McpPane {
                 .child(Toggle::new("mcp-auth", copy::AUTH, self.draft.value.mcp.auth_enabled, p).disabled(busy).on_change(move |value, window, cx| { let _ = auth.update(cx, |this, cx| this.change(ConfigChange::McpAuthEnabled(value), window, cx)); })),
         ];
         if self.draft.value.mcp.auth_enabled { rows.push(self.key_row(p, window, cx)); }
+        rows.push(forms::setting_row(p, true).child(forms::setting_info(copy::STDIO, copy::STDIO_DESCRIPTION, p))
+            .child(Toggle::new("mcp-stdio-enabled", copy::STDIO, self.draft.value.mcp.stdio_enabled, p).disabled(busy)
+                .on_change(move |value, window, cx| { let _ = stdio.update(cx, |this, cx| this.change(ConfigChange::McpStdioEnabled(value), window, cx)); })));
         let valid = self.valid(cx);
         let save_bar = div().flex().justify_between().items_center().gap(px(12.0)).pt(px(12.0))
             .child(div().text_size(px(11.0)).text_color(p.text_tertiary).child(if self.draft.has_unsaved() { "有未保存的修改" } else { "修改后保存生效" }))
@@ -80,12 +83,22 @@ impl McpPane {
         }).collect::<Vec<_>>();
         let client = self.client; let copy_config = weak.clone(); let toggle = weak.clone(); let reveal = weak.clone();
         let settings = self.context.configuration.read(cx).state.snapshot.value.mcp.clone();
-        let includes_key = client.includes_key(&settings);
+        let is_http = self.transport == Transport::Http;
+        let includes_key = is_http && client.includes_key(&settings);
+        let transport_buttons = [(Transport::Http, "mcp-guide-http", "HTTP"), (Transport::Stdio, "mcp-guide-stdio", "stdio")]
+            .map(|(transport, id, label)| {
+                let select = weak.clone();
+                let button = TextButton::new(id, label, p).disabled(self.busy());
+                let button = if self.transport == transport { button.primary() } else { button.neutral() };
+                button.on_click(move |_, window, cx| { let _ = select.update(cx, |this, cx| this.select_transport(transport, window, cx)); })
+            });
         let heading = div().flex().flex_wrap().items_baseline().justify_between().gap(px(12.0)).mt(px(24.0)).mb(px(10.0))
             .child(div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).child("连接客户端"))
             .child(div().text_size(px(11.0)).text_color(p.text_tertiary).child("使用已保存的服务配置"));
         let mut panel = div().id("mcp-client-panel").role(Role::TabPanel).aria_label(client.name()).focusable().p(px(16.0))
+            .child(div().flex().gap(px(8.0)).mb(px(10.0)).children(transport_buttons))
             .child(note(client.help(), p))
+            .when(is_http && client == Client::Codex && settings.auth_enabled, |panel| panel.child(note(copy::CODEX_HTTP_AUTH, p)))
             .child(div().mt(px(12.0)).flex().items_center().justify_between().gap(px(12.0))
                 .child(Button::new("mcp-client-docs").text_size(px(12.0)).text_color(p.primary).child(copy::DOCS).on_click(move |_, _, cx| cx.open_url(client.docs())))
                 .child(TextButton::new("mcp-copy-config", copy::COPY_CONFIG, p).neutral().icon("content-copy").disabled(self.busy())

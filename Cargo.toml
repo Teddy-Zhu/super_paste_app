@@ -33,7 +33,7 @@ bitflags = { version = "2", features = ["serde"] }
 regex = "1"
 unicode-bidi = "=0.3.18"
 url = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "macros", "io-util", "net", "signal", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "macros", "io-util", "io-std", "net", "signal", "process"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tokio-rusqlite = { version = "=0.8.0", features = ["bundled"] }
 rusqlite = { version = "0.40", features = ["bundled", "fallible_uint", "hooks"] }

@@ -60,6 +60,10 @@ impl ChangeBroker {
         self.updates.subscribe()
     }
 
+    pub fn clear_update(&self) {
+        self.updates.send_replace(None);
+    }
+
     pub fn begin_subscription(
         &self,
         session: &SessionSubscriptions,

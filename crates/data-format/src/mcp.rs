@@ -19,7 +19,7 @@ pub struct McpToolInfo { pub name: &'static str, pub title: &'static str, pub de
 pub const MCP_TOOLS: [McpToolInfo; 8] = [
     McpToolInfo { name: "get_clipboard", title: "读取剪贴板", description: "读取当前系统剪贴板的文本、HTML、RTF、文件路径和图片信息；includeImage=true 时返回 PNG 图片。返回 cursor 可用于等待后续变化。" },
     McpToolInfo { name: "wait_for_clipboard_change", title: "等待剪贴板变化", description: "等待软件监听到剪贴板变化，最多等待 30 秒。首次可省略 cursor，之后传入上次返回的 cursor。返回 changed、cursor、timestamp；变化后调用 get_clipboard 读取当前内容，不保留每次变化的内容快照。" },
-    McpToolInfo { name: "subscribe_clipboard_changes", title: "订阅剪贴板变化", description: "在当前 MCP 会话订阅剪贴板变化，通过 Streamable HTTP GET /mcp 的 SSE 连接持续推送 notifications/resources/updated。params._meta[\"super-paste/clipboard\"] 包含 cursor、timestamp 和 content（文本、HTML、RTF、文件路径、图片字节数）。图片数据用 get_clipboard 获取。客户端须保持 SSE 连接；重连后重新读取当前内容，通知不提供离线重放。" },
+    McpToolInfo { name: "subscribe_clipboard_changes", title: "订阅剪贴板变化", description: "在当前 MCP 会话订阅剪贴板变化，通过 stdio 或 Streamable HTTP GET /mcp 的 SSE 连接推送 notifications/resources/updated。params._meta[\"super-paste/clipboard\"] 包含 cursor、timestamp 和 content（文本、HTML、RTF、文件路径、图片字节数）。图片数据用 get_clipboard 获取。HTTP 客户端须保持 SSE 连接。重连后请重新读取当前内容，通知不提供离线重放。" },
     McpToolInfo { name: "unsubscribe_clipboard_changes", title: "取消剪贴板订阅", description: "取消当前 MCP 会话的剪贴板变化推送，不影响其他客户端的订阅。" },
     McpToolInfo { name: "search_clipboard_history", title: "搜索剪贴板历史", description: "按内容或 OCR 文字搜索本地剪贴板历史，按复制时间倒序分页返回内容和记录 ID，图片仅返回元数据。" },
     McpToolInfo { name: "get_clipboard_history_item", title: "读取历史记录", description: "按记录 ID 获取一条剪贴板历史，包括文本、OCR 结果、格式和来源；includeImage=true 时返回 PNG 图片。" },

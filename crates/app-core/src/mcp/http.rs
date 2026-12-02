@@ -755,7 +755,7 @@ mod tests {
             let manager = Arc::new(LocalSessionManager::default());
             let state = Arc::new(HttpState {
                 settings: RuntimeSettings {
-                    value: super_paste_format::McpSettings { enabled: true, port: 19528, auth_enabled: false },
+                    value: super_paste_format::McpSettings { enabled: true, port: 19528, auth_enabled: false, stdio_enabled: false },
                     reference: None,
                     authorization_digest: None,
                 },

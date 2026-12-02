@@ -12,18 +12,18 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use super::PaneContext;
 use crate::ui::{configuration::Feedback, draft::Draft, forms::{IntegerChanged, IntegerInput, IntegerSpec}, palette::Palette};
-use guide::Client;
+use guide::{Client, Transport};
 
-const FIELDS: [ConfigField; 4] = [ConfigField::McpEnabled, ConfigField::McpPort, ConfigField::McpAuthEnabled, ConfigField::McpApiKey];
+const FIELDS: [ConfigField; 5] = [ConfigField::McpEnabled, ConfigField::McpPort, ConfigField::McpAuthEnabled, ConfigField::McpApiKey, ConfigField::McpStdioEnabled];
 #[derive(Clone, Copy)]
 enum SecretAction { ShowKey, RevealGuide { client: Client, epoch: u64 }, CopyKey, CopyConfig(Client) }
 
 pub struct McpPane {
     context: PaneContext, draft: Draft, port: Entity<IntegerInput>, key: Entity<InputState>, key_masked: bool,
-    saved_versions: [u64; 4], endpoint: Entity<InputState>,
+    saved_versions: [u64; 5], endpoint: Entity<InputState>,
     saved_key: Option<Entity<InputState>>, show_key: bool, status: Arc<McpStatus>,
     pending: Option<Uuid>, operation: Option<Uuid>, message: Option<(bool, SharedString)>, message_timer: Option<Task<()>>,
-    client: Client, client_focus: [FocusHandle; 4], guide_open: bool, guide_revealed: bool, guide_epoch: u64, guide_code: Option<Entity<TextareaState>>,
+    client: Client, transport: Transport, client_focus: [FocusHandle; 4], guide_open: bool, guide_revealed: bool, guide_epoch: u64, guide_code: Option<Entity<TextareaState>>,
     reference_open: bool, tools_open: u8, push_open: bool, prompt_open: bool, push_code: Option<Entity<TextareaState>>,
     _subscriptions: Vec<Subscription>, _status_task: Task<()>,
 }
@@ -58,8 +58,10 @@ impl McpPane {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             cx.observe_window_visibility(window, |_, _, _, cx| cx.notify()),
         ];
+        let settings = &draft.value.mcp;
+        let transport = if settings.stdio_enabled && !settings.enabled { Transport::Stdio } else { Transport::Http };
         Self { context, draft, port, key, key_masked: true, saved_versions, endpoint, saved_key: None, show_key: false, status, pending: None, operation: None, message: None, message_timer: None,
-            client: Client::Cursor, client_focus: std::array::from_fn(|_| cx.focus_handle()), guide_open: false, guide_revealed: false, guide_epoch: 0, guide_code: None,
+            client: Client::Cursor, transport, client_focus: std::array::from_fn(|_| cx.focus_handle()), guide_open: false, guide_revealed: false, guide_epoch: 0, guide_code: None,
             reference_open: false, tools_open: 0, push_open: false, prompt_open: false, push_code: None, _subscriptions: subscriptions, _status_task: task }
     }
     fn busy(&self) -> bool { self.pending.is_some() || self.operation.is_some() }
@@ -152,9 +154,15 @@ impl McpPane {
         }
         if matches!(action, SecretAction::CopyKey) && !self.draft.has_saved_secret(CredentialId::McpApiKey) { self.feedback(false, "没有可复制的密钥", window, cx); return; }
         let expected = self.context.configuration.read(cx).state.clone();
-        if let SecretAction::CopyConfig(client) = action { if !client.includes_key(&expected.snapshot.value.mcp) {
-            match guide::configuration(client, &expected.snapshot.value.mcp, None) { Ok(text) => self.copy_text(text, window, cx), Err(error) => self.feedback(false, error.to_string(), window, cx) } return;
-        } }
+        if let SecretAction::CopyConfig(client) = action {
+            if self.transport == Transport::Stdio || !client.includes_key(&expected.snapshot.value.mcp) {
+                match self.guide_configuration(client, None, cx) {
+                    Ok(text) => self.copy_text(text, window, cx),
+                    Err(error) => self.feedback(false, error.to_string(), window, cx),
+                }
+                return;
+            }
+        }
         let id = Uuid::new_v4(); self.operation = Some(id);
         let service = self.context.services.mcp.clone(); let runtime = self.context.services.runtime.clone(); let guarded = expected.clone();
         cx.spawn_in(window, async move |weak, cx| {
@@ -192,8 +200,26 @@ impl McpPane {
         }).detach(); cx.notify();
     }
     fn set_guide(&mut self, key: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = &self.context.configuration.read(cx).state.snapshot.value.mcp;
-        match guide::configuration(self.client, settings, key) { Ok(text) => self.guide_code = Some(code_state(text, window, cx)), Err(error) => self.feedback(false, error.to_string(), window, cx) }
+        match self.guide_configuration(self.client, key, cx) {
+            Ok(text) => self.guide_code = Some(code_state(text, window, cx)),
+            Err(error) => {
+                self.guide_code = None;
+                self.feedback(false, error.to_string(), window, cx);
+            }
+        }
+        cx.notify();
+    }
+    fn guide_configuration(&self, client: Client, key: Option<&str>, cx: &App) -> super_paste_core::Result<String> {
+        match self.transport {
+            Transport::Stdio => guide::stdio_configuration(client),
+            Transport::Http => guide::configuration(client, &self.context.configuration.read(cx).state.snapshot.value.mcp, key),
+        }
+    }
+    fn select_transport(&mut self, transport: Transport, window: &mut Window, cx: &mut Context<Self>) {
+        self.transport = transport;
+        self.guide_revealed = false;
+        self.guide_epoch = self.guide_epoch.wrapping_add(1);
+        if self.guide_open { self.set_guide(None, window, cx); }
         cx.notify();
     }
     fn select_client(&mut self, client: Client, window: &mut Window, cx: &mut Context<Self>) {

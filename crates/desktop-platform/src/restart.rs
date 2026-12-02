@@ -108,7 +108,7 @@ fn executable_path() -> Result<PathBuf> {
     Ok(executable)
 }
 
-pub(crate) fn launch_path() -> Result<PathBuf> {
+pub fn launch_path() -> Result<PathBuf> {
     let executable = executable_path()?;
     #[cfg(target_os = "linux")]
     if let (Some(directory), Some(image)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {

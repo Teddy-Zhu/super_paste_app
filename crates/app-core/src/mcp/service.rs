@@ -5,7 +5,7 @@ use super_paste_format::{ConfigField, CredentialId, McpStatus, mcp_endpoint};
 use tokio::{net::TcpListener, runtime::Handle, sync::{Mutex as AsyncMutex, OwnedMutexGuard, Semaphore, watch}, task::JoinHandle};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use crate::{Error, Result, clipboard::ClipboardService, configuration::{ConfigurationService, ConfigurationState, PreparedConfigurationEffects, RuntimeConfiguration}, credentials::Secret, events::{AppEvent, EventBus}, images::ImageService, ocr::OcrService, storage::Storage};
-use super::{backend::Backend, http::HttpRuntime, server::McpServerContext, types::RuntimeSettings};
+use super::{backend::Backend, http::HttpRuntime, server::McpServerContext, stdio::StdioSession, types::{MCP_MAX_REQUESTS, RuntimeSettings}};
 
 pub const FIELDS: [ConfigField; 4] = [ConfigField::McpEnabled, ConfigField::McpPort, ConfigField::McpAuthEnabled, ConfigField::McpApiKey];
 struct Running { listener: Arc<TcpListener>, stop: CancellationToken, server: JoinHandle<Result<()>>, notifications: JoinHandle<Result<()>> }
@@ -15,6 +15,7 @@ pub struct McpService {
     configuration: Arc<ConfigurationService>, backend: Arc<Backend>, version: String, events: EventBus, runtime: Handle,
     lifecycle: Arc<AsyncMutex<Lifecycle>>, context: Mutex<Option<Arc<McpServerContext>>>, status: watch::Sender<Arc<McpStatus>>,
     admission: Mutex<bool>, permits: Arc<Semaphore>, tasks: TaskTracker, root: CancellationToken,
+    stdio_context: Arc<McpServerContext>, stdio_requests: Arc<Semaphore>,
 }
 pub struct PreparedMcpChange {
     service: Arc<McpService>, state: OwnedMutexGuard<Lifecycle>, target: RuntimeSettings, prepared: Option<PreparedServer>,
@@ -26,20 +27,49 @@ impl McpService {
         let settings = RuntimeSettings { value: snapshot.snapshot.value.mcp.clone(), reference: snapshot.credentials.get(&CredentialId::McpApiKey).copied(), authorization_digest: None };
         let (status, _) = watch::channel(Arc::new(status_for(&settings, false, None)));
         let mut changes = clipboard.subscribe_changes(); changes.borrow_and_update();
-        let service = Arc::new(Self { configuration, backend: Arc::new(Backend { clipboard, storage, images, ocr, shutdown: root.clone() }), version, events, runtime,
+        let mut settings_updates = configuration.subscribe();
+        let mut stdio_enabled = settings_updates.borrow_and_update().snapshot.value.mcp.stdio_enabled;
+        let backend = Arc::new(Backend { clipboard, storage, images, ocr, shutdown: root.clone(), recognizing: Default::default() });
+        let stdio_context = McpServerContext::new(backend.clone(), version.clone());
+        let service = Arc::new(Self { configuration, backend, version, events, runtime,
             lifecycle: Arc::new(AsyncMutex::new(Lifecycle { settings, running: None })), context: Mutex::new(None), status,
-            admission: Mutex::new(true), permits: Arc::new(Semaphore::new(4)), tasks: TaskTracker::new(), root });
+            admission: Mutex::new(true), permits: Arc::new(Semaphore::new(4)), tasks: TaskTracker::new(), root,
+            stdio_context: stdio_context.clone(), stdio_requests: Arc::new(Semaphore::new(MCP_MAX_REQUESTS)) });
+        service.tasks.spawn_on(stdio_context.notification_worker(service.root.clone()), &service.runtime);
         let weak = Arc::downgrade(&service); let cancel = service.root.clone();
         service.tasks.spawn_on(async move {
-            loop { tokio::select! { biased; _ = cancel.cancelled() => return, changed = changes.changed() => {
-                if changed.is_err() { return; }
-                let change = changes.borrow_and_update().clone();
-                let Some(service) = weak.upgrade() else { return; };
-                let context = service.context.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-                if let (Some(context), Some(change)) = (context, change) { context.changes.record(change); }
-            } } }
+            loop { tokio::select! { biased;
+                _ = cancel.cancelled() => return,
+                changed = settings_updates.changed() => {
+                    if changed.is_err() { return; }
+                    stdio_enabled = settings_updates.borrow_and_update().snapshot.value.mcp.stdio_enabled;
+                    if !stdio_enabled {
+                        let Some(service) = weak.upgrade() else { return; };
+                        service.stdio_context.changes.clear_update();
+                    }
+                }
+                changed = changes.changed() => {
+                    if changed.is_err() { return; }
+                    let Some(change) = changes.borrow_and_update().clone() else { continue; };
+                    let Some(service) = weak.upgrade() else { return; };
+                    let context = service.context.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+                    if let Some(context) = context { context.changes.record(change.clone()); }
+                    if stdio_enabled { service.stdio_context.changes.record(change); }
+                }
+            } }
         }, &service.runtime);
         service
+    }
+    pub fn open_stdio(&self) -> Result<Option<StdioSession>> {
+        let accepting = self.admission.lock().map_err(|_| Error::Task("MCP 操作接入锁损坏".into()))?;
+        if !*accepting { return Err(Error::Cancelled); }
+        let mut configuration = self.configuration.subscribe();
+        let revision = {
+            let state = configuration.borrow_and_update();
+            if !state.snapshot.value.mcp.stdio_enabled { return Ok(None); }
+            state.fields.get(&ConfigField::McpStdioEnabled).copied().unwrap_or(0)
+        };
+        Ok(Some(StdioSession::new(self.stdio_context.clone(), self.stdio_requests.clone(), configuration, revision, self.root.child_token(), self.tasks.token())))
     }
     pub fn snapshot(&self) -> Arc<McpStatus> { self.status.borrow().clone() }
     pub fn subscribe(&self) -> watch::Receiver<Arc<McpStatus>> { self.status.subscribe() }

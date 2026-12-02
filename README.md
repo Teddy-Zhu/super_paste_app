@@ -11,7 +11,7 @@ Super Paste 是一款使用 Rust 和 GPUI Kit 开发的桌面剪贴板管理器�
 - 将历史记录按原格式或纯文本复制回剪贴板。
 - 使用全局快捷键或系统托盘打开粘贴面板。
 - 从图片识别文字，生成和识别二维码，查看使用统计。
-- 通过 WebDAV 同步设置，通过 MCP 服务接入兼容客户端。
+- 通过 WebDAV 同步设置，通过 Streamable HTTP 或 stdio 接入 MCP 客户端。
 
 ## 安装
 
@@ -39,6 +39,15 @@ Arch Linux 可通过 AUR 安装。 [super-paste-bin](https://aur.archlinux.org/p
 | --- | --- |
 | `super-paste --toggle-overlay` | 打开或关闭粘贴面板 |
 | `super-paste --background` | 后台启动 |
+| `super-paste --mcp-stdio` | 供 MCP 客户端启动 stdio 子进程 |
+
+## 连接 MCP 客户端
+
+在「设置 → MCP 服务」开启所需的传输方式并保存。HTTP 和 stdio 可分别启用，都支持剪贴板读写、历史查询、OCR 和剪贴板变化订阅。
+
+使用 stdio 时，保持 Super Paste 桌面应用运行，并在同一台电脑、同一系统账户下运行 MCP 客户端。在「连接客户端」选择客户端和「stdio」，即可复制配置。手动配置时，将 `command` 设为 Super Paste 可执行文件的完整路径，`args` 设为 `["--mcp-stdio"]`。macOS 使用应用包内 `Contents/MacOS/super-paste`，Linux AppImage 使用 `.AppImage` 文件路径。
+
+使用 HTTP 时，在同一页面复制服务地址或客户端配置。启用 API Key 验证时，HTTP 客户端需携带密钥。
 
 ## 数据与隐私
 

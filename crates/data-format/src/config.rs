@@ -134,9 +134,15 @@ impl SyncPreferences {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct McpSettings { pub enabled: bool, pub port: u16, pub auth_enabled: bool }
+pub struct McpSettings {
+    pub enabled: bool,
+    pub port: u16,
+    pub auth_enabled: bool,
+    #[serde(default)]
+    pub stdio_enabled: bool,
+}
 impl Default for McpSettings {
-    fn default() -> Self { Self { enabled: false, port: 19528, auth_enabled: true } }
+    fn default() -> Self { Self { enabled: false, port: 19528, auth_enabled: true, stdio_enabled: false } }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,6 +234,7 @@ configuration_fields! {
     McpEnabled(bool) => "mcp.enabled", mcp.enabled;
     McpPort(u16) => "mcp.port", mcp.port;
     McpAuthEnabled(bool) => "mcp.authEnabled", mcp.auth_enabled;
+    McpStdioEnabled(bool) => "mcp.stdioEnabled", mcp.stdio_enabled;
 }
 
 fn validate_http_url(value: &str, label: &str) -> Result<url::Url, ValidationError> {

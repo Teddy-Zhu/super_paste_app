@@ -147,8 +147,8 @@ async fn real_tools_resources_notifications_and_authentication_interoperate() {
         let native = Arc::new(Clipboard { value: Mutex::new(ClipboardSnapshot { content: content.clone(), image: Some(ImageSource::Encoded(original.clone())) }), writes: AtomicUsize::new(0), read_gate: Mutex::new(None) });
         let clipboard = ClipboardService::new(runtime, storage.clone(), configuration.clone(), images.clone(), native.clone(), events, ocr.clone());
         clipboard.set_native_listening(true);
-        let context = McpServerContext::new(Arc::new(Backend { clipboard: clipboard.clone(), storage: storage.clone(), images: images.clone(), ocr: ocr.clone(), shutdown: cancel.clone() }), "interop".into());
-        let settings = RuntimeSettings { value: super_paste_format::McpSettings { enabled: true, port: address.port(), auth_enabled: true },
+        let context = McpServerContext::new(Arc::new(Backend { clipboard: clipboard.clone(), storage: storage.clone(), images: images.clone(), ocr: ocr.clone(), shutdown: cancel.clone(), recognizing: Default::default() }), "interop".into());
+        let settings = RuntimeSettings { value: super_paste_format::McpSettings { enabled: true, port: address.port(), auth_enabled: true, stdio_enabled: false },
             reference: None, authorization_digest: Some(Sha256::digest(format!("Bearer {KEY}").as_bytes()).into()) };
         let mut http = HttpRuntime::with_listener(listener, settings, context.clone(), cancel.clone());
         let state = http.state.clone();

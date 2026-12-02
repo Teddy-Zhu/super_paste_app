@@ -38,7 +38,7 @@ enum AccessReport {
 #[derive(Serialize)]
 struct ShortcutReport { state: ShortcutState, portal: bool, error_present: bool }
 #[derive(Serialize)]
-struct McpReport { enabled: bool, running: bool, port: u16, authentication_enabled: bool, error_present: bool }
+struct McpReport { enabled: bool, running: bool, port: u16, authentication_enabled: bool, error_present: bool, stdio_enabled: bool }
 #[derive(Serialize)]
 struct SyncReport { enabled: bool, running: bool, state: &'static str, last_sync_time: i64, next_sync_time: i64, restart_required: bool, error_present: bool }
 #[derive(Serialize)]
@@ -61,6 +61,7 @@ impl Services {
             let _permit = permit;
             let configuration = service.configuration.snapshot();
             let settings = &configuration.snapshot.value.settings;
+            let mcp_settings = &configuration.snapshot.value.mcp;
             let sync = service.sync.snapshot(); let mcp = service.mcp.snapshot(); let shortcut = service.shortcuts.snapshot();
             let access = match service.access.status() {
                 Ok(access) => {
@@ -90,7 +91,7 @@ impl Services {
                 application: Application { id: APPLICATION_ID, version: env!("CARGO_PKG_VERSION"), os: std::env::consts::OS, arch: std::env::consts::ARCH, compositor },
                 configuration: safe, storage: StorageReport { schema_version: SCHEMA_VERSION, counts, database, wal }, access,
                 shortcut: ShortcutReport { state: shortcut.state, portal: service.shortcuts.uses_portal(), error_present: shortcut.error.is_some() },
-                mcp: McpReport { enabled: configuration.snapshot.value.mcp.enabled, running: mcp.running, port: configuration.snapshot.value.mcp.port, authentication_enabled: configuration.snapshot.value.mcp.auth_enabled, error_present: mcp.error.is_some() },
+                mcp: McpReport { enabled: mcp_settings.enabled, running: mcp.running, port: mcp_settings.port, authentication_enabled: mcp_settings.auth_enabled, error_present: mcp.error.is_some(), stdio_enabled: mcp_settings.stdio_enabled },
                 sync: SyncReport { enabled: configuration.snapshot.value.sync.enabled, running: sync.is_running, state: match sync.state { SyncState::Idle => "idle", SyncState::Syncing => "syncing", SyncState::Success => "success", SyncState::Error => "error" }, last_sync_time: sync.last_sync_time, next_sync_time: sync.next_sync_time, restart_required: sync.restart_required, error_present: sync.error.is_some() },
                 ocr: OcrReport { revision: ocr.revision, queued: ocr.queued, running: ocr.running, direct: ocr.direct, maintenance: ocr.maintenance, local_model_loaded: ocr.local_model_loaded, suspended: ocr.suspended, closing: ocr.closing },
                 image_memory: ImageMemory { encoded_bytes: memory.encoded, pixel_bytes: memory.pixels, scratch_bytes: memory.scratch },

@@ -4,5 +4,7 @@ mod codec;
 mod http;
 mod server;
 mod service;
+mod stdio;
 mod types;
 pub use service::{McpService, PreparedMcpChange, FIELDS};
+pub use stdio::StdioSession;
