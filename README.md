@@ -91,6 +91,8 @@ Windows 归档直接使用系统 .NET ZIP API，可运行 `node --test scripts/w
 
 ## 参与贡献
 
+在仓库根目录运行 `node scripts/update-version.mjs patch` 可递增补丁版本并同步 `Cargo.lock`。也可以用 `minor`、`major` 或指定版本，例如 `node scripts/update-version.mjs 1.2.0`。脚本会输出对应的发布标签。
+
 欢迎提交 Issue 和 Pull Request。报告问题时请附上应用版本、操作系统和复现步骤。Linux 桌面问题请注明桌面环境及 X11 或 Wayland 会话类型。
 
 [开发规范](AGENTS.md) · [实现方案](docs/IMPLEMENTATION_PLAN.md)

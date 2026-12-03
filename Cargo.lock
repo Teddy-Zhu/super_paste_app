@@ -8046,7 +8046,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "super-paste-core"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "async-trait",
  "axum",
@@ -8101,7 +8101,7 @@ dependencies = [
 
 [[package]]
 name = "super-paste-desktop"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8130,7 +8130,7 @@ dependencies = [
 
 [[package]]
 name = "super-paste-format"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
@@ -8144,7 +8144,7 @@ dependencies = [
 
 [[package]]
 name = "super-paste-platform"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",

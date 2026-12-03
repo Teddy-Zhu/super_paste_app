@@ -5,11 +5,25 @@ import { fileURLToPath } from 'node:url'
 
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const manifest = readFileSync(path.join(projectRoot, 'Cargo.toml'), 'utf8')
-const workspace = /^\[workspace\.package\]\s*\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(manifest)?.[1]
+const workspacePackage = /^[ \t]*\[workspace\.package\][ \t]*(?:#[^\r\n]*)?\r?\n([\s\S]*?)(?=^[ \t]*\[|$(?![\s\S]))/m
+const versionAssignment = /^([ \t]*version[ \t]*=[ \t]*")([^"\r\n]+)(")/m
+export function isProjectVersion(value) {
+  const match = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(value)
+  return match !== null && !match[1]?.split('.').some(identifier => /^0\d+$/.test(identifier))
+}
+export function readWorkspaceVersion(manifest) {
+  const section = workspacePackage.exec(manifest)?.[1] ?? ''
+  const version = versionAssignment.exec(section)?.[2]
+  if (!isProjectVersion(version)) throw new Error('Invalid workspace.package.version in Cargo.toml')
+  return version
+}
+export function replaceWorkspaceVersion(manifest, version) {
+  return manifest.replace(workspacePackage, section =>
+    section.replace(versionAssignment, (_, prefix, _previous, suffix) => `${prefix}${version}${suffix}`))
+}
 export const rustToolchain = /^channel\s*=\s*"([^"]+)"/m.exec(readFileSync(path.join(projectRoot, 'rust-toolchain.toml'), 'utf8'))?.[1]
 if (!rustToolchain) throw new Error('Missing pinned Rust toolchain')
-export const version = /^version\s*=\s*"([^"]+)"/m.exec(workspace ?? '')?.[1]
-if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version ?? '')) throw new Error('Invalid workspace.package.version in Cargo.toml')
+export const version = readWorkspaceVersion(manifest)
 export const packaging = JSON.parse(readFileSync(path.join(projectRoot, 'packaging/packager.json'), 'utf8'))
 export const buildTools = JSON.parse(readFileSync(path.join(projectRoot, 'packaging/build-tools.json'), 'utf8'))
 export const packageName = packaging.name

@@ -4,7 +4,7 @@ resolver = "3"
 exclude = ["vendor/taffy", "vendor/zune-jpeg", "vendor/png", "vendor/cosmic-text", "vendor/skrifa", "vendor/oar-ocr-core", "vendor/gpui-pre", "vendor/gpui-pre-linux", "vendor/gpui-pre-macos", "vendor/gpui-pre-windows", "vendor/gpui-pre-apple", "vendor/gpui-pre-wgpu", "vendor/gpui-component", "vendor/gpui-base", "vendor/ksni", "vendor/clipboard-rs"]
 
 [workspace.package]
-version = "1.0.4"
+version = "1.0.5"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
