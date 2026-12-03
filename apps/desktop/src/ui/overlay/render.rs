@@ -10,7 +10,10 @@ impl Render for OverlayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(cx.global::<ConfigurationGlobal>().0.read(cx).projected.settings.color_mode, window);
         if self.phase == Phase::Hidden { return div().size_full().into_any_element(); }
-        if self.entries.is_empty() && !self.previews.is_empty() { self.clear_previews(window); }
+        if self.entries.is_empty() {
+            if !self.previews.is_empty() { self.clear_previews(window); }
+            self.preview_viewport = None;
+        }
         let visible = matches!(self.phase, Phase::Opening | Phase::Opened);
         // Keep one curve across reversals: the Kit transition samples its old
         // timeline with the current policy before retargeting it.
@@ -80,7 +83,7 @@ impl OverlayView {
             .key_context("SuperPasteHistorySearch")
             // Keep a nonzero caret area for native IME while search is collapsed.
             // Opacity still hides the field until input reveals it.
-            .w(if search_in_flow { motion.search.width } else { px(1.0) }).px(motion.search.padding).opacity(motion.search.opacity)
+            .w(motion.search.width.max(px(1.0))).px(motion.search.padding).opacity(motion.search.opacity)
             .aria_hidden(!self.search_visible)
             .when(!search_in_flow, |search| search.absolute().left(px(if self.vertical() { 40.0 } else { 48.0 })).top(px(8.0)))
             .child(div().id("history-search-field").relative().w_full().min_w_0().h(px(28.0)).rounded(px(4.0)).border_1()
@@ -92,9 +95,13 @@ impl OverlayView {
                 .child(Input::new(&self.search).text_direction(gpui::TextDirection::Ltr).aria_label("搜索剪贴板历史").tab_index(if self.search_visible { 0 } else { -1 })
                     .appearance(false).bordered(false).focus_bordered(false).w_full().min_w_0().h_full()
                     .px(px(if search_in_flow { 9.0 } else { 0.0 })).py(px(if search_in_flow { 4.0 } else { 0.0 })).rounded(px(4.0)).text_size(px(12.0)))
-                // Let native IME start editing the search from history focus.
+                // The Input owns native coordinates when focused. History
+                // focus also needs to publish its caret before the first preedit.
                 .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
                     window.handle_input(&history_focus, ElementInputHandler::new(bounds, search_input), cx);
+                    if history_focus.is_focused(window) && window.is_window_active() {
+                        window.invalidate_character_coordinates();
+                    }
                 }).absolute().inset_0()));
         div().relative().h(OVERLAY_TOOLBAR_HEIGHT).flex_shrink_0().px(px(if self.vertical() { 8.0 } else { 12.0 })).flex().items_center().gap(px(if self.vertical() { 4.0 } else { 8.0 }))
             .bg(p.titlebar).border_b_1().border_color(p.border_medium)
@@ -114,14 +121,15 @@ impl OverlayView {
     }
     fn render_range(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Palette::for_window(cx.global::<ConfigurationGlobal>().0.read(cx).projected.settings.color_mode, window);
+        let count = self.entries.len();
+        let range = range.start.min(count)..range.end.min(count);
         if range.end + 5 >= self.entries.len() && self.cursor.is_some() && !self.loading && !self.reload_pending && !self.filter_changed && self.debounce.is_none() && self.error.is_none() {
             cx.defer_in(window, |this, window, cx| this.request(true, window, cx));
         }
         let extent = self.list_item_size();
-        let entries: Vec<_> = range.filter_map(|index| self.entries.get(index).cloned().map(|entry| (index, entry))).collect();
-        self.reconcile_previews(&entries, window, cx);
-        entries.into_iter().map(|(index, entry)| {
-            let card = self.render_card(index, &entry, p, window, cx);
+        self.reconcile_previews(range.clone(), window, cx);
+        range.map(|index| {
+            let card = self.render_card(index, &self.entries[index], p, window, cx);
             div().w(extent.width).h(extent.height).flex().justify_center().child(card).into_any_element()
         }).collect()
     }

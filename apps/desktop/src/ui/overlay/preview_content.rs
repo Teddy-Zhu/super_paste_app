@@ -11,7 +11,7 @@ use super::OverlayView;
 impl OverlayView {
     pub(super) fn card_content(&self, entry: &HistoryEntry, body_height: Pixels, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = entry.id;
-        let Some(preview) = self.previews.get(&id) else { return div().into_any_element(); };
+        let Some(preview) = self.previews.get(&id) else { return loading_content(entry, p); };
         if let Some(error) = &preview.error {
             return div().size_full().flex().flex_col().items_center().justify_center().gap(px(8.0)).text_size(px(11.0)).text_color(p.danger)
                 .child(div().max_h(px(70.0)).overflow_hidden().child(error.clone()))
@@ -19,11 +19,7 @@ impl OverlayView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child("重试").on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.retry_preview(id, window, cx); }))).into_any_element();
         }
-        let Some(model) = &preview.model else {
-            return div().size_full().flex().flex_col().gap(px(10.0)).pt(px(6.0))
-                .children((0..3).map(|index| div().h(px(10.0)).flex_shrink_0().rounded(px(3.0)).bg(p.bg_secondary)
-                    .when(index == 2, |bar| bar.w(relative(0.6))))).into_any_element();
-        };
+        let Some(model) = &preview.model else { return loading_content(entry, p); };
         let base = div().size_full().min_w_0().min_h_0().flex().flex_col().gap(px(10.0)).text_size(px(14.0)).line_height(relative(1.65))
             .when_some(model.notice, |body, message| body.child(notice(message.text(), p)));
         let body = match &model.body {
@@ -118,6 +114,21 @@ impl OverlayView {
             }).into_any_element()
     }
 }
+fn loading_content(entry: &HistoryEntry, p: Palette) -> AnyElement {
+    if let Some(text) = entry.excerpt.text.as_deref() {
+        let text = excerpt(text.trim_matches(text_whitespace), 160);
+        if !text.is_empty() {
+            let text = normal_flow_text(text);
+            return div().size_full().overflow_hidden().line_clamp(4).overflow_wrap(OverflowWrap::Anywhere)
+                .text_color(p.text_primary).map(|element| super::rich::automatic_text(element, &text))
+                .child(text).into_any_element();
+        }
+    }
+    div().size_full().flex().flex_col().gap(px(10.0)).pt(px(6.0))
+        .children((0..3).map(|index| div().h(px(10.0)).flex_shrink_0().rounded(px(3.0)).bg(p.bg_secondary)
+            .when(index == 2, |bar| bar.w(relative(0.6))))).into_any_element()
+}
+
 fn link_content(link: &LinkPreview, height: Pixels, p: Palette) -> Div {
     let title_height = px(22.0);
     if height < title_height { return div(); }

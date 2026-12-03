@@ -81,6 +81,7 @@ impl OverlayView {
         let next_anchor = preceding(anchor_index);
         if self.selected.is_some_and(|id| removed.contains(&id)) { self.selected = None; self.pending_confirm = None; }
         self.entries.retain(|entry| !removed.contains(&entry.id));
+        self.search_matches.retain(|id, _| !removed.contains(id));
         self.prune_removed_source_icons(cx); self.prune_rasters(window);
         if self.selected.is_none() { self.selected = self.entries.get(selected_index.min(self.entries.len().saturating_sub(1))).map(|entry| entry.id); }
         self.reconcile_ocr(window, cx);
@@ -131,9 +132,18 @@ impl OverlayView {
                 if reply.append {
                     let mut ids: HashSet<RecordId> = self.entries.iter().map(|entry| entry.id).collect();
                     let before = self.entries.len();
-                    self.entries.extend(page.entries.iter().filter(|entry| ids.insert(entry.id)).cloned());
+                    for entry in page.entries.iter().filter(|entry| ids.insert(entry.id)) {
+                        self.entries.push(entry.clone());
+                        if let Some(matched) = page.matches.get(&entry.id) {
+                            self.search_matches.insert(entry.id, matched.clone());
+                        }
+                    }
                     changed = self.entries.len() != before;
                 } else {
+                    if self.search_matches != page.matches {
+                        self.search_matches.clone_from(&page.matches);
+                        notify = true;
+                    }
                     let selected_index = self.entries.iter().position(|entry| Some(entry.id) == self.selected).unwrap_or(0);
                     let offset = self.scroll.offset(); let extent = self.list_item_extent();
                     let distance = -f32::from(if self.vertical() { offset.y } else { offset.x });
@@ -174,7 +184,7 @@ impl OverlayView {
                 notify = true;
             }
         }
-        if self.phase == Phase::Preparing { if let Err(error) = self.begin_preview_preparation(window, cx) { self.fail(error, window, cx); return; } }
+        if self.phase == Phase::Preparing { if let Err(error) = self.prepared(window, cx) { self.fail(error, window, cx); return; } }
         if self.reload_pending && self.phase != Phase::Preparing { self.refresh(window, cx); }
         else {
             self.advance_selection(window, cx);

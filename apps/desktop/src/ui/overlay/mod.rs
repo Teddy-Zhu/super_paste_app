@@ -18,7 +18,7 @@ use gpui_kit::{prelude::*, *};
 use gpui_kit::base::VirtualListScrollHandle;
 use gpui_kit::component::{WindowExt, input::{InputEvent, InputState, Paste}};
 use super_paste_core::{Error, Result, events::{AppEvent, RecordChange}};
-use super_paste_format::{HistoryCursor, HistoryEntry, OverlayPosition, RecordId, TagId};
+use super_paste_format::{HistoryCursor, HistoryEntry, HistoryMatch, OverlayPosition, RecordId, TagId};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use crate::{services::Services, ui::configuration::ConfigurationGlobal};
 pub(crate) use reader::HistoryReader;
@@ -42,7 +42,8 @@ pub struct OverlayView {
     phase: Phase, generation: u64, activation_token: Option<String>, layer_shell: bool, retired: bool,
     source_freeze: Option<super_paste_platform::access::SourceFreeze>,
     focus: FocusHandle, search: Entity<InputState>, search_visible: bool, search_motion: search_motion::SearchMotion, search_hovered: bool, composing: bool, query: String,
-    entries: Vec<Arc<HistoryEntry>>, selected: Option<RecordId>, cursor: Option<HistoryCursor>,
+    entries: Vec<Arc<HistoryEntry>>, search_matches: HashMap<RecordId, HistoryMatch>,
+    selected: Option<RecordId>, cursor: Option<HistoryCursor>,
     query_generation: Option<u64>, loading: bool, appending: bool, reload_pending: bool, error: Option<SharedString>,
     pending_selection: Option<history::PendingSelection>, pending_confirm: Option<history::PendingRestore>, filter_changed: bool,
     initial_limit: usize, scroll: VirtualListScrollHandle, sizes: Rc<Vec<Size<Pixels>>>, dimensions: Size<Pixels>,
@@ -52,9 +53,9 @@ pub struct OverlayView {
     scrolling: scrolling::Scrolling,
     debounce: Option<Task<()>>, frame: Option<Task<()>>, preparation_dirty: bool, feed: Option<Task<()>>, events: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
-    previews: HashMap<RecordId, previews::CardPreview>, preview_ticket: u64, preview_layout: bool,
+    previews: HashMap<RecordId, previews::CardPreview>, preview_viewport: Option<previews::PreviewViewport>, preview_ticket: u64,
     source_icons: HashMap<super_paste_format::SourceId, source_icons::SourceIcon>,
-    preview_deadline: Option<Task<()>>, rasters: crate::ui::rasters::WindowRasters,
+    rasters: crate::ui::rasters::WindowRasters,
     tags: tags::Tags,
     ocr: ocr::Ocr,
     details: Option<details::Details>,
@@ -110,11 +111,11 @@ impl OverlayView {
         ];
         Self { services, reader, position, work, phase: Phase::Hidden, generation: 0, activation_token: None, layer_shell, retired: false, source_freeze: None,
             focus: cx.focus_handle(), search, search_visible: saved.search_visible, search_motion: Default::default(), search_hovered: false, composing: false, query,
-            entries: Vec::new(), selected: None, cursor: None, query_generation: None, loading: false, appending: false, reload_pending: false, error: None,
+            entries: Vec::new(), search_matches: HashMap::new(), selected: None, cursor: None, query_generation: None, loading: false, appending: false, reload_pending: false, error: None,
             pending_selection: None, pending_confirm: None, filter_changed: false,
             initial_limit: saved.loaded.max(24), scroll: VirtualListScrollHandle::new(), sizes: Rc::new(Vec::new()), dimensions: window.viewport_size(), shortcuts_visible: false,
             restoring: None, hovered_card: None, pressed_card: None, normalize_after_close: None, scrolling: Default::default(), debounce: None, frame: None, preparation_dirty: false, feed: None, events: None, _subscriptions: subscriptions,
-            previews: HashMap::new(), source_icons: HashMap::new(), preview_ticket: 0, preview_layout: false, preview_deadline: None, rasters: Default::default(), tags: tags::Tags::new(saved.tag), ocr: Default::default(), details: None, menu: None, clearing: false, mutating: HashSet::new() }
+            previews: HashMap::new(), preview_viewport: None, source_icons: HashMap::new(), preview_ticket: 0, rasters: Default::default(), tags: tags::Tags::new(saved.tag), ocr: Default::default(), details: None, menu: None, clearing: false, mutating: HashSet::new() }
     }
     pub fn saved(&self, cx: &App) -> SavedState { SavedState { query: self.search.read(cx).value().to_string(), search_visible: self.search_visible, loaded: self.entries.len().max(self.initial_limit), tag: self.tags.selected } }
     pub fn is_open(&self) -> bool { matches!(self.phase, Phase::Preparing | Phase::Opening | Phase::Opened) }
@@ -209,16 +210,14 @@ impl OverlayView {
             let _ = weak.update_in(cx, |this, window, cx| {
                 if this.generation != generation || this.phase != Phase::Preparing { return; }
                 this.frame = None;
-                // Prepaint discovers which inline images actually intersect
-                // the clip. Check again after the real submission, and request
-                // another barrier when their event-driven loader settles.
-                if result.is_ok() && !this.entries.is_empty() && !this.previews_ready() { cx.notify(); return; }
+                // A removal can change the prepared history while its frame
+                // is in flight. Submit the updated scene before activation.
                 if result.is_ok() && this.preparation_dirty {
                     if let Err(error) = this.prepared(window, cx) { this.fail(error, window, cx); }
                     cx.notify(); return;
                 }
                 match result.and_then(|_| this.activate(window, cx)) {
-                    Ok(()) => { this.preview_deadline = None; this.phase = Phase::Opening; if this.reload_pending { this.refresh(window, cx); } cx.notify(); },
+                    Ok(()) => { this.phase = Phase::Opening; if this.reload_pending { this.refresh(window, cx); } cx.notify(); },
                     Err(error) => this.fail(error, window, cx),
                 }
             });
@@ -244,7 +243,7 @@ impl OverlayView {
         self.pending_selection = None; self.pending_confirm = None;
         self.ocr.suspend();
         self.close_details(window, cx);
-        self.generation = self.generation.wrapping_add(1); self.frame = None; self.preview_deadline = None; self.debounce = None; self.shortcuts_visible = false;
+        self.generation = self.generation.wrapping_add(1); self.frame = None; self.debounce = None; self.shortcuts_visible = false;
         if self.phase == Phase::Preparing || !window.is_visible() { self.finish_hide(window, cx); } else { self.phase = Phase::Closing; cx.notify(); }
     }
     pub fn retire(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -310,7 +309,7 @@ impl OverlayView {
         } else { self.initial_limit = self.entries.len().max(self.initial_limit); }
         self.selected = None;
         self.scroll = VirtualListScrollHandle::new();
-        self.entries.clear(); self.sizes = Rc::new(Vec::new());
+        self.entries.clear(); self.search_matches.clear(); self.sizes = Rc::new(Vec::new());
         self.clear_previews(window);
         let mut errors = Vec::new();
         #[cfg(target_os = "linux")]

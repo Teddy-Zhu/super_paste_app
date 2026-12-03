@@ -1,7 +1,7 @@
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, ops::Range, sync::Arc};
 use gpui_kit::{prelude::*, *};
 use super_paste_core::{Error, Result, clipboard::ClipboardSnapshot, images::{ImageLimits, ImagePriority, PixelBuffer, PixelLayout, PixelSpec, ResizeFilter}, preview::{PreviewBody, PreviewModel, PreviewScope}};
-use super_paste_format::{Digest, HistoryEntry, RecordId, TextContent};
+use super_paste_format::{Digest, HistoryEntry, RecordId, SourceApp, TextContent};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use super::{OverlayView, Phase};
 
@@ -26,23 +26,50 @@ impl CardPreview {
 }
 struct LoadedPreview { model: Arc<PreviewModel>, pixels: Result<Option<Arc<PixelBuffer>>> }
 
+pub(super) struct PreviewViewport {
+    entries: Vec<Arc<HistoryEntry>>,
+    detail_source: Option<Arc<SourceApp>>,
+    extent: Size<Pixels>,
+    scale: f32,
+    spec: PixelSpec,
+}
+
 impl OverlayView {
-    pub(super) fn reconcile_previews(&mut self, entries: &[(usize, Arc<HistoryEntry>)], window: &mut Window, cx: &mut Context<Self>) {
-        let visible: HashSet<_> = entries.iter().map(|(_, entry)| entry.id).collect();
-        if self.hovered_card.is_some_and(|id| !visible.contains(&id)) { self.hovered_card = None; }
-        if self.pressed_card.is_some_and(|id| !visible.contains(&id)) { self.pressed_card = None; }
+    pub(super) fn reconcile_previews(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        // The initial scene can be submitted using history metadata alone.
+        if self.phase == Phase::Preparing { return; }
+        let entries = &self.entries[range];
+        let is_visible = |id| entries.iter().any(|entry| entry.id == id);
+        if self.hovered_card.is_some_and(|id| !is_visible(id)) { self.hovered_card = None; }
+        if self.pressed_card.is_some_and(|id| !is_visible(id)) { self.pressed_card = None; }
+
+        let extent = self.card_size();
+        let scale = window.scale_factor();
+        let detail_source = self.detail_sources(cx).next();
+        // Scrolling within a card changes positions only. Compare the
+        // immutable metadata snapshots so edits also refresh resource owners.
+        if self.preview_viewport.as_ref().is_some_and(|previous| {
+            previous.extent == extent && previous.scale == scale
+                && previous.entries.len() == entries.len()
+                && previous.entries.iter().zip(entries).all(|(old, new)| Arc::ptr_eq(old, new))
+                && match (&previous.detail_source, &detail_source) {
+                    (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }) { return; }
+
+        let entries = entries.to_vec();
+        let visible: HashSet<_> = entries.iter().map(|entry| entry.id).collect();
         self.previews.retain(|id, _| visible.contains(id));
-        self.reconcile_source_icons(entries, window, cx);
-        self.prune_rasters(window);
-        let extent = self.card_size(); let scale = window.scale_factor();
+        self.reconcile_source_icons(&entries, detail_source.as_ref(), window, cx);
         // Bands prevent one derived image for each pixel of a window resize.
         let band = |value: Pixels| ((f32::from(value).max(1.0) * scale).ceil() as u32).div_ceil(64).clamp(1, 128) * 64;
         let spec = PixelSpec { max_width: band(extent.width - px(24.0)), max_height: band(extent.height - px(134.0)), layout: PixelLayout::Bgra8, filter: ResizeFilter::Triangle };
-        for (_, entry) in entries {
+        for entry in &entries {
             if let Some(preview) = self.previews.get_mut(&entry.id).filter(|preview| preview.revision == entry.content_revision
-                && !preview.loading && !preview.cancel.is_cancelled() && preview.rich_task.is_some()) {
+                && preview.spec != spec && !preview.loading && !preview.cancel.is_cancelled() && preview.rich_task.is_some()) {
                 if let Some(rich) = preview.rich.as_ref().filter(|rich| rich.has_images()) {
-                    if preview.spec == spec { continue; }
                     // The document worker owns generation checks and keeps
                     // the old raster until its replacement is accepted.
                     // A size change must not rebuild the native document.
@@ -52,12 +79,15 @@ impl OverlayView {
                     }
                 }
             }
-            let needs_load = self.previews.get(&entry.id).is_none_or(|preview| preview.revision != entry.content_revision || (entry.image.is_some() || preview.rich.as_ref().is_some_and(|rich| rich.has_images())) && preview.spec != spec);
+            let needs_load = self.previews.get(&entry.id).is_none_or(|preview| {
+                preview.revision != entry.content_revision || preview.spec != spec
+                    && (entry.image.is_some() || preview.rich.as_ref().is_some_and(|rich| rich.has_images()))
+            });
             if !needs_load { continue; }
             self.start_preview(entry.clone(), spec, window, cx);
         }
-        self.preview_layout = true;
-        self.preview_prepared(window, cx);
+        self.prune_rasters(window);
+        self.preview_viewport = Some(PreviewViewport { entries, detail_source, extent, scale, spec });
     }
     fn start_preview(&mut self, entry: Arc<HistoryEntry>, spec: PixelSpec, window: &mut Window, cx: &mut Context<Self>) {
         let id = entry.id; let revision = entry.content_revision;
@@ -94,7 +124,6 @@ impl OverlayView {
     }
     fn accept_preview(&mut self, id: RecordId, revision: u64, ticket: u64, result: Result<LoadedPreview>, window: &mut Window, cx: &mut Context<Self>) {
         if self.phase == Phase::Hidden || !self.previews.get(&id).is_some_and(|preview| preview.revision == revision && preview.ticket == ticket && preview.loading && !preview.cancel.is_cancelled()) { return; }
-        if self.phase == Phase::Preparing { self.preparation_dirty = true; }
         let incoming = result.as_ref().ok().and_then(|loaded| loaded.pixels.as_ref().ok()).and_then(Option::as_ref).map(|pixels| pixels.id());
         if let Some(preview) = self.previews.get_mut(&id) { preview.loading = false; preview.task = None; preview.image = None; preview.pixel = None; }
         self.prune_rasters_with(incoming, window);
@@ -134,11 +163,14 @@ impl OverlayView {
         if failed { self.prune_rasters(window); }
         self.complete_menu_preview(id, window, cx);
         self.start_rich_images(id, revision, ticket, window, cx);
-        self.preview_prepared(window, cx); cx.notify();
+        cx.notify();
     }
     fn start_rich_images(&mut self, id: RecordId, revision: u64, ticket: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(preview) = self.previews.get_mut(&id) else { return; };
         let Some(rich) = preview.rich.as_ref().filter(|rich| rich.has_images()) else { return; };
+        // Embedded images only become known when the document has loaded.
+        // The viewport may have resized while it was being parsed.
+        if let Some(viewport) = &self.preview_viewport { preview.spec = viewport.spec; }
         let (mut responses, worker) = super::rich::load_images(&self.services.runtime, self.services.images.clone(), rich.image_sources(), cx.entity().downgrade(), preview.spec, preview.cancel.clone(), ImagePriority::Visible);
         preview.rich_task = Some(cx.spawn_in(window, async move |weak, cx| {
             let worker = AbortOnDropHandle::new(worker);
@@ -149,15 +181,14 @@ impl OverlayView {
             if let Err(error) = worker.await { if !error.is_cancelled() {
                 tracing::error!(%error, "富文本图片任务异常结束");
                 let _ = weak.update_in(cx, |this, window, cx| {
-                    if let Some(rich) = this.previews.get(&id).filter(|preview| preview.revision == revision && preview.ticket == ticket).and_then(|preview| preview.rich.as_ref()) { rich.image_loader_failed(); this.prune_rasters(window); if this.phase == Phase::Preparing { this.preparation_dirty = true; } this.preview_prepared(window, cx); cx.notify(); }
+                    if let Some(rich) = this.previews.get(&id).filter(|preview| preview.revision == revision && preview.ticket == ticket).and_then(|preview| preview.rich.as_ref()) { rich.image_loader_failed(); this.prune_rasters(window); cx.notify(); }
                 });
             } }
         }));
     }
     fn accept_rich_image(&mut self, id: RecordId, revision: u64, ticket: u64, response: super::rich::ImageResponse, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.phase == Phase::Hidden || !self.previews.get(&id).is_some_and(|preview| preview.revision == revision && preview.ticket == ticket && preview.rich.is_some()) { return false; }
-        if !self.previews.get(&id).and_then(|preview| preview.rich.as_ref()).is_some_and(|rich| rich.wants_image(&response.key, response.generation)) { self.preview_prepared(window, cx); cx.notify(); return true; }
-        if self.phase == Phase::Preparing { self.preparation_dirty = true; }
+        if !self.previews.get(&id).and_then(|preview| preview.rich.as_ref()).is_some_and(|rich| rich.wants_image(&response.key, response.generation)) { cx.notify(); return true; }
         let incoming = response.pixels.as_ref().ok().map(|display| display.pixels.id());
         self.prune_rasters_with(incoming, window);
         let frame = response.pixels.and_then(|display| {
@@ -168,7 +199,7 @@ impl OverlayView {
         if let Err(error) = &frame { tracing::warn!(%error, "富文本内嵌图片无法预览"); }
         if let Some(rich) = self.previews.get(&id).and_then(|preview| preview.rich.as_ref()) { rich.accept_image(response.key, response.generation, frame, cx); }
         self.prune_rasters(window);
-        self.preview_prepared(window, cx); cx.notify(); true
+        cx.notify(); true
     }
     pub(super) fn prune_rasters(&mut self, window: &mut Window) {
         self.prune_rasters_with(None, window);
@@ -180,48 +211,9 @@ impl OverlayView {
         if let Err(error) = self.rasters.retain(&visible, window) { tracing::error!(%error, "回收覆盖层绘制图片失败"); self.error = Some(error.to_string().into()); }
     }
     pub(super) fn clear_previews(&mut self, window: &mut Window) {
-        if self.phase == Phase::Preparing { self.preparation_dirty = true; }
-        self.previews.clear(); self.source_icons.clear(); self.preview_layout = false; self.preview_deadline = None;
+        self.preview_viewport = None;
+        self.previews.clear(); self.source_icons.clear();
         if let Err(error) = self.rasters.clear(window) { tracing::error!(%error, "释放覆盖层绘制资源失败"); self.error = Some(error.to_string().into()); }
-    }
-    pub(super) fn begin_preview_preparation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        if self.phase != Phase::Preparing || self.frame.is_some() { return Ok(()); }
-        if self.entries.is_empty() { return self.prepared(window, cx); }
-        self.preview_layout = false;
-        if self.preview_deadline.is_none() {
-            window.set_pointer_passthrough(true).map_err(super::platform_error)?;
-            window.set_visible(true, cx).map_err(super::platform_error)?;
-            let generation = self.generation; let timer = cx.background_executor().timer(Duration::from_secs(3));
-            self.preview_deadline = Some(cx.spawn_in(window, async move |weak, cx| {
-                timer.await;
-                let _ = weak.update_in(cx, |this, window, cx| {
-                    if this.generation != generation || this.phase != Phase::Preparing { return; }
-                    let mut changed = this.timeout_source_icons();
-                    for preview in this.previews.values_mut() {
-                        if preview.loading {
-                            changed = true;
-                            preview.fail_loading("预览加载超时".into());
-                        }
-                        if let Some(rich) = preview.rich.as_ref().filter(|rich| rich.images_pending()) {
-                            changed = true;
-                            preview.cancel.cancel(); preview.rich_task = None; rich.image_loader_timed_out();
-                        }
-                    }
-                    if changed { this.prune_rasters(window); }
-                    this.preparation_dirty |= changed;
-                    this.preview_layout = true; this.preview_prepared(window, cx); cx.notify();
-                });
-            }));
-        }
-        Ok(())
-    }
-    pub(super) fn previews_ready(&self) -> bool {
-        self.preview_layout && self.source_icons_ready() && self.previews.values().all(|preview| !preview.loading && !preview.rich.as_ref().is_some_and(|rich| rich.images_pending()))
-    }
-    pub(super) fn preview_prepared(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.phase == Phase::Preparing && self.previews_ready() {
-            if let Err(error) = self.prepared(window, cx) { self.fail(error, window, cx); }
-        }
     }
     pub(super) fn retry_preview(&mut self, id: RecordId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.entries.iter().find(|entry| entry.id == id).cloned() else { return; };

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashMap, ops::Range, sync::Arc};
 use crate::{Digest, Formats, PrimaryType, RecordId, SourceId, TagId, TextContent};
 
 #[derive(Clone, Debug)]
@@ -56,7 +56,19 @@ impl Default for HistoryQuery {
     fn default() -> Self { Self { search: String::new(), tag_ids: Vec::new(), primary_type: None, cursor: None, limit: 24, order: HistoryOrder::LastUsed } }
 }
 #[derive(Clone, Debug)]
-pub struct HistoryPage { pub entries: Vec<Arc<HistoryEntry>>, pub next_cursor: Option<HistoryCursor> }
+pub struct HistoryPage {
+    pub entries: Vec<Arc<HistoryEntry>>,
+    pub next_cursor: Option<HistoryCursor>,
+    pub matches: HashMap<RecordId, HistoryMatch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryMatch {
+    pub text: Arc<str>,
+    /// UTF-8 byte range in the displayed excerpt.
+    pub highlight: Range<usize>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct HistoryLimits { pub max_records: i64, pub keep_days: i64 }
 

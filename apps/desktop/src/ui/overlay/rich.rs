@@ -91,10 +91,8 @@ impl RichCard {
     pub fn wants_image(&self, key: &SharedString, generation: u64) -> bool { self.images.wants(key, generation) }
     pub fn retain_pixels(&self, alive: &mut std::collections::HashSet<super_paste_format::Digest>) { self.images.retain_pixels(alive); }
     pub fn image_failed(&self) -> bool { self.images.failed() }
-    pub fn images_pending(&self) -> bool { self.images.visible_pending() }
     pub fn release_images(&self) { self.images.release_visible(); }
     pub fn image_loader_failed(&self) { self.images.fail_pending("图片加载任务异常结束".into()); }
-    pub fn image_loader_timed_out(&self) { self.images.fail_pending("内嵌图片加载超时".into()); }
     pub fn accept_image(&self, key: SharedString, generation: u64, result: super_paste_core::Result<RichImageFrame>, cx: &mut App) {
         if self.images.accept(key, generation, result) {
             self.state.update(cx, |state, cx| state.invalidate_inline_layout(cx));

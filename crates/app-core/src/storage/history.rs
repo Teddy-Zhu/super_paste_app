@@ -7,6 +7,8 @@ use crate::{ocr::{OcrTicket, OcrAdmission}, configuration::ocr_revision_in};
 use crate::{clipboard::{ClipboardSnapshot, RestoreMode}, images::ImageSource};
 use super::{Storage, collect_orphan_images, revision};
 
+mod matches;
+
 pub struct PreparedRecord {
     pub digest: Digest, pub content: TextContent, pub image: Option<Arc<EncodedImage>>,
     pub timestamp: i64, pub source: Option<Arc<SourceApp>>,
@@ -44,6 +46,7 @@ impl Storage {
     /// unchanged rows retain their shared owners. No second cache is retained.
     pub async fn history_reusing(&self, query: HistoryQuery, known: Arc<HashMap<RecordId, Arc<HistoryEntry>>>, cancel: &CancellationToken) -> Result<HistoryPage> {
         if query.limit == 0 || query.limit > 1000 { return Err(Error::Invalid("历史分页大小无效".into())); }
+        let match_cancel = cancel.clone();
         self.call_read(cancel, move |connection| {
             let order = match query.order { HistoryOrder::LastUsed => "last_used", HistoryOrder::Timestamp => "timestamp" };
             let projection = if known.is_empty() { PROJECTION } else { "h.id,h.content_revision,h.metadata_revision,h.ocr_revision" };
@@ -115,7 +118,8 @@ impl Storage {
                 (entries, has_more)
             };
             let next_cursor = if has_more { entries.last().map(|entry| HistoryCursor { value: match query.order { HistoryOrder::LastUsed => entry.last_used, HistoryOrder::Timestamp => entry.timestamp }, id: entry.id }) } else { None };
-            Ok(HistoryPage { entries, next_cursor })
+            let matches = matches::read_matches(connection, search, &entries, &match_cancel)?;
+            Ok(HistoryPage { entries, next_cursor, matches })
         }).await
     }
 

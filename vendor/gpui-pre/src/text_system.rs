@@ -674,7 +674,11 @@ impl TextSystem {
             }
         };
         if let Some(error) = font_error {
-            log::warn!("failed to load font {font:?}: {error:#}");
+            if cfg!(target_os = "linux") && font.family == ".SystemUIFont" && font_id.is_some() {
+                log::debug!("resolved system UI font through the fallback stack: {error:#}");
+            } else {
+                log::warn!("failed to load font {font:?}: {error:#}");
+            }
         }
         font_id.unwrap_or_else(|| {
             panic!(

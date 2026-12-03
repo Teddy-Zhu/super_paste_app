@@ -142,10 +142,6 @@ impl Sources {
         Some(size(px(width as f32), px(height as f32)))
     }
     pub fn has_images(&self) -> bool { self.0.lock().unwrap_or_else(|poison| poison.into_inner()).slots.values().any(|slot| !matches!(slot.frame, Frame::Failed(_))) }
-    pub fn visible_pending(&self) -> bool {
-        self.0.lock().unwrap_or_else(|poison| poison.into_inner()).slots.values()
-            .any(|slot| slot.visible && matches!(slot.frame, Frame::Pending | Frame::Queued))
-    }
     /// The producer remains asleep until a clipped native image enters view.
     fn attach(&self, owner: RasterOwner, spec: PixelSpec) -> mpsc::Receiver<Request> {
         let (sender, receiver) = mpsc::channel(1);

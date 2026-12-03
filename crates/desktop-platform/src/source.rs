@@ -256,7 +256,6 @@ fn track_kde_events(
     let watcher = match super::kwin::watch_active_window(cancelled.clone()) {
         Ok(watcher) => watcher,
         Err(error) => {
-            tracing::warn!(%error, "KWin active-window listener could not start");
             set_listener(state, SourceListener::Polling, Some(error.to_string()));
             return true;
         }
@@ -699,8 +698,9 @@ fn run_source(app: &SourceContext, state: &Arc<Mutex<SourceState>>, cancelled: &
     let failed = if kde_wayland { track_kde_events(app, state, cancelled, frozen, &mut icons) }
     else { track_platform_events(app, state, cancelled, frozen, &mut icons) };
     if failed && !cancelled.load(Ordering::Acquire) {
-        tracing::warn!("Active-window event listener unavailable; using query fallback");
         set_listener_kind(state, SourceListener::Polling);
+        let error = state.lock().ok().and_then(|state| state.listener_error.clone());
+        tracing::warn!(?error, "Active-window event listener unavailable; using query fallback");
         track_polling(app, state, cancelled, frozen, &mut icons, EVENT_FALLBACK_POLL_INTERVAL);
     }
 }

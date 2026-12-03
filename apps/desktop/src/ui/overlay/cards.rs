@@ -52,6 +52,7 @@ impl OverlayView {
     }
     fn card_header(&self, entry: &HistoryEntry, kind: PreviewKind, p: Palette, background: Hsla) -> Div {
         let color = type_color(kind, p);
+        let timestamp = entry.timestamp;
         div().h(HEADER_HEIGHT).min_h_0().flex_shrink_0().px(px(12.0)).pt(px(10.0)).pb(px(8.0)).flex().items_center().justify_between().gap(px(12.0)).bg(background)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(5.0))
                 .child(div().min_w_0().flex().items_center().gap(px(6.0))
@@ -60,7 +61,7 @@ impl OverlayView {
                     .when_some(self.ocr.feedback(entry.id), |header, (text, failed)| header.child(div().id("ocr-feedback").min_w_0().text_ellipsis().text_size(px(11.0)).line_height(px(15.0))
                         .text_color(if failed { p.danger } else { p.text_secondary }).role(Role::Status).when(failed, |status| status.tooltip(hint(text.clone()))).child(text))))
                 .child(div().id("timestamp").text_size(px(11.0)).line_height(px(15.0)).text_color(p.text_secondary)
-                    .tooltip(hint(absolute_time(entry.timestamp))).child(relative_time(entry.timestamp))))
+                    .tooltip(move |window, cx| Tooltip::new(absolute_time(timestamp)).build(window, cx)).child(relative_time(timestamp))))
             .when_some(entry.source.as_ref(), |header, source| header.child(self.source_label(source, p)))
     }
     fn card_toolbar(&self, entry: &HistoryEntry, label: &'static str, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -83,15 +84,23 @@ impl OverlayView {
                 .on_click(cx.listener(move |this, _, window, cx| { cx.stop_propagation(); this.open_details(id, window, cx); }))))
     }
     fn card_footer(&self, index: usize, entry: &HistoryEntry, model: Option<&PreviewModel>, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let summary = card_summary(entry, model);
+        let matched = self.search_matches.get(&entry.id);
+        let summary = matched.map_or_else(|| card_summary(entry, model), |matched| SharedString::from(matched.text.clone()));
+        let mut label = div().id("summary").flex_1().min_w_0().text_ellipsis().text_left().text_size(px(11.0)).text_color(p.text_secondary);
+        if !summary.is_empty() { label = label.tooltip(hint(summary.clone())); }
+        let label = if let Some(matched) = matched {
+            let highlight = HighlightStyle { color: Some(p.text_primary), background_color: Some(p.selection_hover), font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
+            label.truncate().child(StyledText::new(summary).with_highlights([(matched.highlight.clone(), highlight)]))
+        } else {
+            label.child(summary)
+        };
         let tags: SharedString = entry.tags.iter().map(|tag| tag.name.as_ref()).collect::<Vec<_>>().join("、").into();
         div().h(FOOTER_HEIGHT).min_h_0().flex_shrink_0().px(px(10.0)).py(px(8.0)).flex().items_center().gap(px(7.0)).border_t_1().border_color(p.border_light).bg(p.bg_tertiary)
             .when(!entry.tags.is_empty(), |footer| footer.child(div().id("tags").flex().items_center().gap(px(3.0)).flex_shrink_0().tooltip(hint(tags))
                 .children(entry.tags.iter().take(3).map(|tag| div().size(px(7.0)).rounded_full().border_1().border_color(p.bg_primary)
                     .bg(u32::from_str_radix(tag.color.trim_start_matches('#'), 16).map(rgb).map(Hsla::from).unwrap_or(p.primary))))
                 .when(entry.tags.len() > 3, |dots| dots.child(div().text_size(px(9.0)).text_color(p.text_secondary).child(format!("+{}", entry.tags.len() - 3))))))
-            .child(div().id("summary").flex_1().min_w_0().text_ellipsis().text_left().text_size(px(11.0)).text_color(p.text_secondary)
-                .when(!summary.is_empty(), |label| label.tooltip(hint(summary.clone()))).child(summary))
+            .child(label)
             .when(index < 9, |footer| footer.child(self.card_shortcut(index, entry.id, p, window, cx)))
     }
     fn card_shortcut(&self, index: usize, id: RecordId, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

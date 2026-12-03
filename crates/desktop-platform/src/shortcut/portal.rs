@@ -319,7 +319,8 @@ pub(super) async fn worker(
                 match event {
                     Some(event) if session.is_some() && event.shortcut_id() == OVERLAY_SHORTCUT_ID => {
                         let activation_token = event.options().get("activation_token")
-                            .and_then(|value| String::try_from(value.clone()).ok());
+                            .and_then(|value| <&str>::try_from(value).ok())
+                            .map(str::to_owned);
                         activate_with_token(&activate, activation_token);
                     }
                     Some(_) => {}

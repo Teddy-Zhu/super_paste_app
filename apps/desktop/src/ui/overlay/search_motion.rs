@@ -7,7 +7,9 @@ use super::{OverlayView, Phase};
 pub(super) struct SearchStyle { pub width: Pixels, pub opacity: f32, pub padding: Pixels, pub scale: f32 }
 impl SearchStyle {
     fn hidden() -> Self { Self { width: px(0.0), opacity: 0.0, padding: px(0.0), scale: 0.0 } }
-    fn shown(width: Pixels) -> Self { Self { width, opacity: 1.0, padding: px(8.0), scale: 1.0 } }
+    fn shown(viewport: Pixels) -> Self {
+        Self { width: (viewport - px(140.0)).clamp(px(180.0), px(600.0)), opacity: 1.0, padding: px(8.0), scale: 1.0 }
+    }
 }
 impl Interpolate for SearchStyle {
     fn interpolate(&self, target: &Self, progress: f32) -> Self {
@@ -50,26 +52,42 @@ impl SearchMotion {
 
     fn begin(&mut self, visible: bool, width: Pixels, now: Instant, reduced: bool) {
         if reduced { self.cancel(); return; }
-        // A reversal begins at its current presentation. A fresh collapse uses
-        // the reference's separate 400px cap, rather than the expand endpoint.
+        // Intermediate keyframes stay between the sampled presentation and
+        // the new target, including when a toggle reverses an early frame.
         let previous = self.running.as_ref().map(|running| running.sample(now)).filter(|sample| !sample.2);
-        let expand_width = (width - px(140.0)).max(px(180.0)).min(px(600.0));
-        let collapse_width = (width - px(180.0)).max(px(140.0)).min(px(400.0));
-        let search_start = previous.map(|sample| sample.0).unwrap_or_else(|| if visible { SearchStyle::hidden() } else { SearchStyle::shown(collapse_width) });
+        let shown = SearchStyle::shown(width);
+        let search_start = previous.map(|sample| sample.0).unwrap_or_else(|| if visible { SearchStyle::hidden() } else { shown });
         let tabs_start = previous.map(|sample| sample.1).unwrap_or_else(|| if visible { TabsStyle::shown() } else { TabsStyle::hidden() });
         let search = if visible {
             [Keyframe::new(0.0, search_start),
-                Keyframe::new(0.7, SearchStyle { width: expand_width, opacity: 0.8, padding: px(6.0), scale: 0.95 }),
-                Keyframe::new(1.0, SearchStyle::shown(expand_width))]
+                Keyframe::new(0.7, SearchStyle {
+                    width: shown.width,
+                    opacity: search_start.opacity.interpolate(&shown.opacity, 0.8),
+                    padding: search_start.padding.interpolate(&shown.padding, 0.75),
+                    scale: search_start.scale.interpolate(&shown.scale, 0.95),
+                }),
+                Keyframe::new(1.0, shown)]
         } else {
             [Keyframe::new(0.0, search_start),
-                Keyframe::new(0.6, SearchStyle { width: px(100.0), opacity: 0.3, padding: px(2.0), scale: 0.3 }),
+                Keyframe::new(0.6, SearchStyle {
+                    width: search_start.width * (px(100.0) / shown.width),
+                    opacity: search_start.opacity * 0.3,
+                    padding: search_start.padding * 0.25,
+                    scale: search_start.scale * 0.3,
+                }),
                 Keyframe::new(1.0, SearchStyle::hidden())]
         };
         let tabs = if visible {
-            [Keyframe::new(0.0, tabs_start), Keyframe::new(0.5, TabsStyle { opacity: 0.4, max_width: 0.3, scale: 0.6 }), Keyframe::new(1.0, TabsStyle::hidden())]
+            [Keyframe::new(0.0, tabs_start), Keyframe::new(0.5, TabsStyle {
+                opacity: tabs_start.opacity * 0.4, max_width: tabs_start.max_width * 0.3, scale: tabs_start.scale * 0.6,
+            }), Keyframe::new(1.0, TabsStyle::hidden())]
         } else {
-            [Keyframe::new(0.0, tabs_start), Keyframe::new(0.4, TabsStyle { opacity: 0.6, max_width: 0.7, scale: 0.7 }), Keyframe::new(1.0, TabsStyle::shown())]
+            let shown = TabsStyle::shown();
+            [Keyframe::new(0.0, tabs_start), Keyframe::new(0.4, TabsStyle {
+                opacity: tabs_start.opacity.interpolate(&shown.opacity, 0.6),
+                max_width: tabs_start.max_width.interpolate(&shown.max_width, 0.7),
+                scale: tabs_start.scale.interpolate(&shown.scale, 0.7),
+            }), Keyframe::new(1.0, shown)]
         };
         self.running = Some(Running { started: now, timing: Timing::new(Duration::from_millis(250)).ease(Easing::Ease),
             search: Keyframes::try_new(search).expect("fixed search keyframe offsets"),
@@ -83,7 +101,7 @@ impl SearchMotion {
             if finished { self.cancel(); } else { window.request_animation_frame(); }
             return Frame { search, tabs, animating: !finished };
         }
-        Frame { search: if visible { SearchStyle::shown((width - px(140.0)).max(px(180.0)).min(px(600.0))) } else { SearchStyle::hidden() },
+        Frame { search: if visible { SearchStyle::shown(width) } else { SearchStyle::hidden() },
             tabs: if visible { TabsStyle::hidden() } else { TabsStyle::shown() }, animating: false }
     }
 }

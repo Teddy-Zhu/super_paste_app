@@ -134,8 +134,10 @@ impl From<Bounds<Pixels>> for ImeCursorRectangle {
         Self {
             x: bounds.origin.x.as_f32() as i32,
             y: bounds.origin.y.as_f32() as i32,
-            width: bounds.size.width.as_f32() as i32,
-            height: bounds.size.height.as_f32() as i32,
+            // An insertion caret can have a zero-width layout rectangle.
+            // Send a nonempty anchor for the compositor's candidate popup.
+            width: (bounds.size.width.as_f32() as i32).max(1),
+            height: (bounds.size.height.as_f32() as i32).max(1),
         }
     }
 }

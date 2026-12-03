@@ -146,9 +146,12 @@ pub fn overlay_options(work: WorkArea, position: OverlayPosition, wayland: bool)
         // subtracting its exclusive zones a second time.
         // KWin recognizes this role and excludes it from normal-window
         // effects, so the native compositor leaves the panel's slide alone.
-        let namespace = if std::env::var("KDE_SESSION_VERSION").as_deref() == Ok("6") { "utility" }
-            else { APPLICATION_ID };
-        kind = gpui_kit::WindowKind::LayerShell(LayerShellOptions { namespace: namespace.into(), layer: Layer::Overlay,
+        let kde = std::env::var("KDE_SESSION_VERSION").as_deref() == Ok("6");
+        let namespace = if kde { "utility" } else { APPLICATION_ID };
+        // KWin puts native IME windows in its overlay layer. Place the panel
+        // one layer below so an existing candidate window stays above it.
+        let layer = if kde { Layer::Top } else { Layer::Overlay };
+        kind = gpui_kit::WindowKind::LayerShell(LayerShellOptions { namespace: namespace.into(), layer,
             anchor, margin: Some(margin), exclusive_zone: Some(px(-1.0)), keyboard_interactivity: KeyboardInteractivity::None, ..Default::default() });
     }
     #[cfg(not(target_os = "linux"))]

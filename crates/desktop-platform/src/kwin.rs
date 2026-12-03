@@ -19,7 +19,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-static QUERY_LOCK: Mutex<()> = Mutex::new(());
+// KWin uses the number of loaded scripts as the next object ID. A transient
+// script must be unloaded before we load another script that can outlive it.
+static SCRIPT_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct ActiveWindow {
@@ -83,9 +85,11 @@ pub(crate) fn watch_active_window(
                 worker_source_cancelled,
                 poll,
             ) {
-                tracing::warn!(error = %format_args!("{error:#}"), "KWin active-window listener stopped");
                 worker_cancelled.store(true, Ordering::Release);
-                let _ = worker_ready.send(Err(error.to_string()));
+                let error = format!("{error:#}");
+                if worker_ready.send(Err(error.clone())).is_err() {
+                    tracing::warn!(%error, "KWin active-window listener stopped");
+                }
             }
         })?;
     let initial = match ready_receiver.recv_timeout(Duration::from_secs(15)) {
@@ -164,70 +168,34 @@ try {{
 }}
 "#
     );
-    let mut file = tempfile::NamedTempFile::with_prefix("super-paste-rs-kwin-")
-        .context("无法创建 KWin 临时脚本")?;
-    file.write_all(script.as_bytes())
-        .context("无法写入 KWin 临时脚本")?;
-    let script_file_path = file.into_temp_path();
     let kwin_connection = Connection::new_session().context("连接 KWin D-Bus 失败")?;
-    let scripting_proxy =
-        kwin_connection.with_proxy("org.kde.KWin", "/Scripting", Duration::from_secs(5));
-    let (script_id,): (i32,) = scripting_proxy
-        .method_call(
-            "org.kde.kwin.Scripting",
-            "loadScript",
-            (
-                script_file_path
-                    .to_str()
-                    .ok_or_else(|| anyhow!("KWin 临时脚本路径不是有效 UTF-8"))?,
-                &script_name,
-            ),
-        )
-        .context("加载 KWin 活动窗口监听脚本失败")?;
-    anyhow::ensure!(script_id >= 0, "KWin 拒绝加载活动窗口监听脚本");
-    let script_proxy = kwin_connection.with_proxy(
-        "org.kde.KWin",
-        format!("/Scripting/Script{script_id}"),
-        Duration::from_secs(5),
-    );
-    if let Err(error) = script_proxy.method_call::<(), _, _, _>("org.kde.kwin.Script", "run", ()) {
-        stop_active_window_script(&kwin_connection, script_id, &script_name);
-        return Err(error).context("启动 KWin 活动窗口监听脚本失败");
-    }
-    // loadScript registers the path; run opens the file asynchronously.
-    drop(script_file_path);
-
-    let initial_started = Instant::now();
-    let initial = loop {
+    let script = {
+        let _scripts = SCRIPT_LOCK.lock().map_err(|error| anyhow!(error.to_string()))?;
         if cancelled.load(Ordering::Acquire) || source_cancelled.load(Ordering::Acquire) {
-            stop_active_window_script(&kwin_connection, script_id, &script_name);
-            return Err(anyhow!("KWin 活动窗口监听已取消"));
+            return Ok(());
         }
-        if let Err(error) = self_connection.process(Duration::from_millis(100)) {
-            stop_active_window_script(&kwin_connection, script_id, &script_name);
-            return Err(error).context("处理 KWin 活动窗口初始化事件失败");
-        }
-        if let Ok(payload) = message_receiver.try_recv() {
-            break parse_activation(&payload);
-        }
-        if initial_started.elapsed() >= Duration::from_secs(8) {
-            stop_active_window_script(&kwin_connection, script_id, &script_name);
-            return Err(anyhow!("等待 KWin 初始活动窗口事件超时"));
-        }
+        LoadedScript::start(&kwin_connection, &script_name, &script)
+            .context("启动 KWin 活动窗口监听脚本失败")?
     };
-    let initial = match initial {
-        Ok(initial) => initial,
-        Err(error) => {
-            stop_active_window_script(&kwin_connection, script_id, &script_name);
-            return Err(anyhow!(error));
-        }
-    };
-    if ready_sender.send(Ok(Ok(initial))).is_err() {
-        stop_active_window_script(&kwin_connection, script_id, &script_name);
-        return Ok(());
-    }
 
     let result = (|| -> Result<()> {
+        let initial_started = Instant::now();
+        let initial = loop {
+            if cancelled.load(Ordering::Acquire) || source_cancelled.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            self_connection.process(Duration::from_millis(100))
+                .context("处理 KWin 活动窗口初始化事件失败")?;
+            if let Ok(payload) = message_receiver.try_recv() {
+                break parse_activation(&payload).map_err(|error| anyhow!(error))?;
+            }
+            if initial_started.elapsed() >= Duration::from_secs(8) {
+                return Err(anyhow!("等待 KWin 初始活动窗口事件超时"));
+            }
+        };
+        if ready_sender.send(Ok(Ok(initial))).is_err() {
+            return Ok(());
+        }
         let mut readiness = Events::with_capacity(8);
         let mut registered = None;
         while !cancelled.load(Ordering::Acquire) && !source_cancelled.load(Ordering::Acquire) {
@@ -257,7 +225,8 @@ try {{
         }
         Ok(())
     })();
-    stop_active_window_script(&kwin_connection, script_id, &script_name);
+    let _scripts = SCRIPT_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    drop(script);
     result
 }
 
@@ -297,27 +266,56 @@ fn parse_activation(payload: &str) -> Activation {
     }))
 }
 
-fn stop_active_window_script(connection: &Connection, script_id: i32, script_name: &str) {
-    let script_proxy = connection.with_proxy(
-        "org.kde.KWin",
-        format!("/Scripting/Script{script_id}"),
-        Duration::from_secs(1),
-    );
-    let scripting_proxy =
-        connection.with_proxy("org.kde.KWin", "/Scripting", Duration::from_secs(1));
-    let _ = script_proxy.method_call::<(), _, _, _>("org.kde.kwin.Script", "stop", ());
-    let _ = scripting_proxy.method_call::<(), _, _, _>(
-        "org.kde.kwin.Scripting",
-        "unloadScript",
-        (script_name,),
-    );
+struct LoadedScript<'a> {
+    connection: &'a Connection,
+    name: &'a str,
+}
+
+impl<'a> LoadedScript<'a> {
+    fn start(connection: &'a Connection, name: &'a str, source: &str) -> Result<Self> {
+        let mut file = tempfile::NamedTempFile::with_prefix("super-paste-rs-kwin-")
+            .context("无法创建 KWin 临时脚本")?;
+        file.write_all(source.as_bytes()).context("无法写入 KWin 临时脚本")?;
+        let path = file.path().to_str().context("KWin 临时脚本路径不是有效 UTF-8")?;
+        let guard = Self { connection, name };
+        let scripting = connection.with_proxy("org.kde.KWin", "/Scripting", Duration::from_secs(5));
+        let (id,): (i32,) = scripting.method_call("org.kde.kwin.Scripting", "loadScript", (path, name))
+            .context("加载 KWin 脚本失败")?;
+        anyhow::ensure!(id >= 0, "KWin 拒绝加载脚本");
+        // The blocking reply comes after evaluation. Keep the source file
+        // alive because KWin reads it asynchronously during run.
+        connection.with_proxy("org.kde.KWin", format!("/Scripting/Script{id}"), Duration::from_secs(5))
+            .method_call::<(), _, _, _>("org.kde.kwin.Script", "run", ())
+            .context("运行 KWin 脚本失败")?;
+        Ok(guard)
+    }
+
+    fn unload(&self) -> Result<()> {
+        let scripting = self.connection.with_proxy("org.kde.KWin", "/Scripting", Duration::from_secs(1));
+        let (requested,): (bool,) = scripting.method_call("org.kde.kwin.Scripting", "unloadScript", (self.name,))?;
+        if !requested { return Ok(()); }
+        // unloadScript schedules deletion. The next load must see the updated
+        // script count, and cleanup must address the plugin by its own name.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let (loaded,): (bool,) = scripting.method_call("org.kde.kwin.Scripting", "isScriptLoaded", (self.name,))?;
+            if !loaded { return Ok(()); }
+            anyhow::ensure!(Instant::now() < deadline, "等待 KWin 脚本卸载超时");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for LoadedScript<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.unload() {
+            tracing::warn!(%error, "卸载 KWin 脚本失败");
+        }
+    }
 }
 
 pub(crate) fn active_window() -> Result<ActiveWindow> {
     ensure_kde6()?;
-    let _guard = QUERY_LOCK
-        .lock()
-        .map_err(|error| anyhow!(error.to_string()))?;
     let payload = run_script(r#"
     const window = workspace.activeWindow;
     if (!window) {
@@ -335,9 +333,6 @@ pub(crate) fn active_window() -> Result<ActiveWindow> {
 
 pub(crate) fn work_area_snapshot() -> Result<WorkAreaSnapshot> {
     ensure_kde6()?;
-    let _guard = QUERY_LOCK
-        .lock()
-        .map_err(|error| anyhow!(error.to_string()))?;
     let script = r#"
     const outputs = workspace.screens;
     if (!outputs || outputs.length === 0) {
@@ -404,7 +399,6 @@ function run() {{
     }}
 }}
 run();
-callDBus("{dbus_address}", "/", "", "finished", "{script_name}");
 "#
     );
 
@@ -432,62 +426,18 @@ callDBus("{dbus_address}", "/", "", "finished", "{script_name}");
             true
         }),
     );
-    let mut file = tempfile::NamedTempFile::with_prefix("super-paste-rs-kwin-")
-        .context("无法创建 KWin 临时脚本")?;
-    file.write_all(script.as_bytes())
-        .context("无法写入 KWin 临时脚本")?;
-    let script_file_path = file.into_temp_path();
     let kwin_connection = Connection::new_session().context("连接 KWin D-Bus 失败")?;
-    let scripting_proxy =
-        kwin_connection.with_proxy("org.kde.KWin", "/Scripting", Duration::from_secs(5));
-    let (script_id,): (i32,) = scripting_proxy
-        .method_call(
-            "org.kde.kwin.Scripting",
-            "loadScript",
-            (
-                script_file_path
-                    .to_str()
-                    .ok_or_else(|| anyhow!("KWin 临时脚本路径不是有效 UTF-8"))?,
-                &script_name,
-            ),
-        )
-        .context("加载 KWin 查询脚本失败")?;
-    anyhow::ensure!(script_id >= 0, "KWin 拒绝加载查询脚本");
-    let script_proxy = kwin_connection.with_proxy(
-        "org.kde.KWin",
-        format!("/Scripting/Script{script_id}"),
-        Duration::from_secs(5),
-    );
-    let run_result = script_proxy
-        .method_call::<(), _, _, _>("org.kde.kwin.Script", "run", ())
-        .context("运行 KWin 查询脚本失败");
-    if run_result.is_ok() {
-        let _ = script_proxy.method_call::<(), _, _, _>("org.kde.kwin.Script", "stop", ());
-    }
-
-    let response = if let Err(error) = run_result {
-        Err(error)
-    } else {
-        let started = Instant::now();
-        loop {
-            self_connection
-                .process(Duration::from_millis(100))
-                .context("处理 KWin D-Bus 响应失败")?;
-            match receiver.try_recv() {
-                Ok(ScriptMessage::Result(payload)) => break Ok(payload),
-                Ok(ScriptMessage::Error(message)) => break Err(anyhow!(message)),
-                Err(mpsc::TryRecvError::Empty) if started.elapsed() < Duration::from_secs(5) => {}
-                Err(mpsc::TryRecvError::Empty) => break Err(anyhow!("等待 KWin 查询响应超时")),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    break Err(anyhow!("KWin 查询响应通道已关闭"));
-                }
-            }
+    let _scripts = SCRIPT_LOCK.lock().map_err(|error| anyhow!(error.to_string()))?;
+    let _script = LoadedScript::start(&kwin_connection, &script_name, &script)?;
+    let started = Instant::now();
+    loop {
+        self_connection.process(Duration::from_millis(100)).context("处理 KWin D-Bus 响应失败")?;
+        match receiver.try_recv() {
+            Ok(ScriptMessage::Result(payload)) => return Ok(payload),
+            Ok(ScriptMessage::Error(message)) => return Err(anyhow!(message)),
+            Err(mpsc::TryRecvError::Empty) if started.elapsed() < Duration::from_secs(5) => {}
+            Err(mpsc::TryRecvError::Empty) => return Err(anyhow!("等待 KWin 查询响应超时")),
+            Err(mpsc::TryRecvError::Disconnected) => return Err(anyhow!("KWin 查询响应通道已关闭")),
         }
-    };
-    let _ = scripting_proxy.method_call::<(), _, _, _>(
-        "org.kde.kwin.Scripting",
-        "unloadScript",
-        (&script_name,),
-    );
-    response
+    }
 }

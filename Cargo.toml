@@ -88,6 +88,19 @@ gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# Keep the desktop render path usable in regular debug sessions.
+[profile.dev.package.super-paste-desktop]
+opt-level = 1
+
+[profile.dev.package.gpui-pre]
+opt-level = 1
+
+[profile.dev.package.gpui-base]
+opt-level = 1
+
+[profile.dev.package.taffy]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

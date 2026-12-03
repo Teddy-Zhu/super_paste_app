@@ -10,6 +10,7 @@ const DECELERATION: f32 = 0.003;
 const SMOOTHING_MS: f32 = 35.0;
 const RELEASE_IDLE_MS: f32 = 100.0;
 const WHEEL_WINDOW_MS: f32 = 160.0;
+const WHEEL_REMAINDER_AT_60_HZ: f32 = 0.88;
 
 /// Both history and tags use the reference wheel's dominant axis and scale.
 /// GPUI deltas move content, whereas DOM deltas move the viewport.
@@ -30,7 +31,7 @@ struct Drag {
     origin: Point<Pixels>, last: f32, moved: Instant, velocity: f32, active: bool,
 }
 enum Animation {
-    Wheel { remaining: f32 },
+    Wheel { remaining: f32, sampled_at: Instant },
     Glide { distance: f32, duration: Duration, started: Instant, eased: f32, curve: Curve },
 }
 enum Curve { Quadratic, Cubic }
@@ -79,7 +80,8 @@ impl OverlayView {
         if !event.dragging() && self.pressed_card.take().is_some() { cx.notify(); }
         let Some(mut drag) = self.scrolling.drag.take() else { return; };
         if !event.dragging() || self.phase != Phase::Opened || window.has_active_dialog(cx) { self.scrolling.stop(); cx.notify(); return; }
-        if !drag.active {
+        let started = !drag.active;
+        if started {
             let delta = event.position - drag.origin;
             if f32::from(delta.x).hypot(f32::from(delta.y)) < DRAG_THRESHOLD { self.scrolling.drag = Some(drag); return; }
             self.menu = None; self.scrolling.animation = None; self.scrolling.wheel = None;
@@ -93,7 +95,8 @@ impl OverlayView {
         let weight = 1.0 - (-elapsed / SMOOTHING_MS).exp();
         drag.velocity = if moved == 0.0 || drag.velocity == 0.0 || velocity.signum() != drag.velocity.signum() { velocity }
             else { drag.velocity + (velocity - drag.velocity) * weight };
-        drag.last = position; drag.moved = now; self.scrolling.drag = Some(drag); cx.notify();
+        drag.last = position; drag.moved = now; self.scrolling.drag = Some(drag);
+        if started || moved != 0.0 { cx.notify(); }
     }
     fn drag_end(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.button != MouseButton::Left { return; }
@@ -124,14 +127,14 @@ impl OverlayView {
         let same = self.scrolling.wheel.is_some_and(|(_, previous)| previous == direction);
         let acceleration = self.scrolling.wheel.filter(|_| same).map_or(0.0, |(time, _)|
             (1.0 - now.duration_since(time).as_secs_f32() * 1000.0 / WHEEL_WINDOW_MS).max(0.0));
-        let remaining = match self.scrolling.animation.take() {
-            Some(Animation::Wheel { remaining }) if same => remaining,
-            _ => 0.0,
+        let (remaining, sampled_at) = match self.scrolling.animation.take() {
+            Some(Animation::Wheel { remaining, sampled_at }) if same => (remaining, sampled_at),
+            _ => (0.0, now),
         };
         self.scrolling.wheel = Some((now, direction));
         let remaining = remaining + amount * (1.5 + acceleration);
         if cx.reduce_motion() { self.set_scroll_position(self.scroll_position() + remaining); }
-        else { self.scrolling.animation = Some(Animation::Wheel { remaining }); }
+        else { self.scrolling.animation = Some(Animation::Wheel { remaining, sampled_at }); }
         cx.notify();
     }
     fn glide(&mut self, distance: f32, duration: Duration, curve: Curve) {
@@ -177,7 +180,7 @@ impl OverlayView {
             // A preference change can arrive between frames. Settle the
             // remaining displacement against the current history anchor once.
             let remaining = match animation {
-                Animation::Wheel { remaining } => remaining,
+                Animation::Wheel { remaining, .. } => remaining,
                 Animation::Glide { distance, eased, .. } => distance * (1.0 - eased),
             };
             self.scrolling.wheel = None;
@@ -186,9 +189,12 @@ impl OverlayView {
         }
         let now = Instant::now();
         let (step, finished) = match &mut animation {
-            Animation::Wheel { remaining } => {
-                if remaining.abs() <= 0.1 { (*remaining, true) }
-                else { let step = *remaining * 0.12; *remaining *= 0.88; (step, false) }
+            Animation::Wheel { remaining, sampled_at } => {
+                let elapsed_frames = now.duration_since(*sampled_at).as_secs_f32() * 60.0;
+                *sampled_at = now;
+                let next = *remaining * WHEEL_REMAINDER_AT_60_HZ.powf(elapsed_frames);
+                if next.abs() <= 0.1 { (*remaining, true) }
+                else { let step = *remaining - next; *remaining = next; (step, false) }
             }
             Animation::Glide { distance, duration, started, eased, curve } => {
                 let progress = (now.duration_since(*started).as_secs_f32() / duration.as_secs_f32()).min(1.0);
@@ -200,10 +206,10 @@ impl OverlayView {
         // Apply deltas to the current anchor, so a history refresh cannot jump
         // back to an obsolete absolute offset midway through an animation.
         let moved = self.set_scroll_position(self.scroll_position() + step);
-        // Keep decaying wheel momentum at the loaded edge: pagination can add
-        // the next page before that momentum is spent. A drag glide has an
-        // already clamped destination and ends when it reaches the edge.
-        if !finished && (matches!(&animation, Animation::Wheel { .. }) || (moved - step).abs() < 0.01) {
+        // Keep wheel momentum at the loaded end while pagination can extend
+        // it. At a real boundary, a clamped step needs no further frames.
+        let awaiting_page = matches!(&animation, Animation::Wheel { .. }) && step > 0.0 && self.cursor.is_some();
+        if !finished && (awaiting_page || (moved - step).abs() < 0.01) {
             self.scrolling.animation = Some(animation); window.request_animation_frame();
         }
     }

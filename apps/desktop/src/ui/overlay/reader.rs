@@ -82,6 +82,7 @@ async fn read_window(storage: &Storage, mut query: HistoryQuery, target_len: usi
         query.limit = (query.limit as usize).min(target_len - page.entries.len()) as u32;
         let next = storage.history_reusing(query.clone(), known.clone(), cancel).await?;
         page.entries.extend(next.entries);
+        page.matches.extend(next.matches);
         page.next_cursor = next.next_cursor;
     }
     Ok(page)
